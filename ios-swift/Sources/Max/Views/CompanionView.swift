@@ -17,6 +17,7 @@ struct CompanionView: View {
     @State private var notice = ""
     @State private var showNotice = false
     @State private var history = false
+    @State private var showCommitments = false
     private let storage = StorageService.shared
     var body: some View {
         NavigationStack {
@@ -27,7 +28,12 @@ struct CompanionView: View {
                         Text("Notes").tag("Notes"); Text("Places").tag("Places"); Text("Reminders").tag("Reminders")
                     }.pickerStyle(.segmented)
                 }
-                if tab == "Today" { TodayOverview() }
+                if tab == "Today" {
+                    TodayOverview()
+                    Section {
+                        Button { showCommitments = true } label: { Label("Commitments", systemImage: "checklist") }
+                    }
+                }
                 else if tab == "Notes" {
                     Section("Your notes") {
                         if notes.isEmpty { Text("Save an idea, a thought, or something you want to keep.").foregroundStyle(.secondary) }
@@ -103,6 +109,7 @@ struct CompanionView: View {
             .sheet(isPresented: $adding) { CompanionAddSheet(section: tab == "Today" ? "Reminders" : tab, places: places, accountScope: accountScope) { reload() } }
             .sheet(item: $editing) { SavedMemoryEditor(target: $0, accountScope: accountScope, onSave: reload) }
             .sheet(isPresented: $showMemory) { MemoryView() }
+            .sheet(isPresented: $showCommitments) { CommitmentsView(scope: accountScope) }
             .sheet(isPresented: $history) { ConversationHistoryView(onNewChat: { history = false }) }
             .alert("Your reminders", isPresented: $showNotice) { Button("Done", role: .cancel) {} } message: { Text(notice) }
         }
@@ -110,7 +117,7 @@ struct CompanionView: View {
     private var factsSection: some View {
         Section {
             if facts.isEmpty { Text("Ask Max to remember a detail, and it appears here.").foregroundStyle(.secondary) }
-            ForEach(facts, id: \.key) { fact in
+            ForEach(facts) { fact in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(fact.key).font(.headline)
@@ -201,7 +208,11 @@ private struct CompanionAddSheet: View {
             guard StorageService.shared.accountScope == scope else { error = "Your account changed. Reopen Your day and try again."; saving = false; return }
             if section == "Notes" {
                 guard !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { error = "Write something to save."; saving = false; return }
-                StorageService.shared.saveNote(title: title, content: details)
+                guard StorageService.shared.saveNote(title: title, content: details) != nil else {
+                    error = "The note couldn’t be saved."
+                    saving = false
+                    return
+                }
                 onSave(); dismiss(); return
             }
             let name: String

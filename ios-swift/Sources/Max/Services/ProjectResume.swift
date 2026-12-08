@@ -71,6 +71,23 @@ struct ProjectResume {
         return lines.joined(separator: "\n\n")
     }
 
+    static func matchingProjectNames(_ projects: [String], in text: String, exact: Bool) -> [String] {
+        let normalized = MemoryIdentity.normalize(text)
+        if exact { return projects.filter { MemoryIdentity.normalize($0) == normalized } }
+        let matches = projects.filter { MemoryIdentity.mentions($0, in: text) }
+        return matches.filter { name in
+            // Ignore a short project name that occurs only within a longer matched project name.
+            let padded = " " + normalized + " "
+            let alternatives = matches.filter { other in
+                MemoryIdentity.normalize(other) != MemoryIdentity.normalize(name) && MemoryIdentity.mentions(name, in: other)
+            }
+            let remainder = alternatives.sorted { $0.count > $1.count }.reduce(padded) { input, other in
+                input.replacingOccurrences(of: " " + MemoryIdentity.normalize(other) + " ", with: " ")
+            }
+            return MemoryIdentity.mentions(name, in: remainder)
+        }
+    }
+
     static func recognizes(_ text: String) -> Bool {
         let normalized = MemoryIdentity.normalize(text)
         let phrases = ["resume project", "resume my project", "resume this project", "project resume",
@@ -101,9 +118,7 @@ extension StorageService {
         let preceding = messages.dropLast().last
         let followsClarification = preceding?.role == "assistant"
             && preceding?.content.hasPrefix(ProjectResume.clarification) == true
-        let named = projects.filter {
-            followsClarification ? MemoryIdentity.normalize($0) == normalized : MemoryIdentity.mentions($0, in: last.content)
-        }
+        let named = ProjectResume.matchingProjectNames(projects, in: last.content, exact: followsClarification)
         let unrelatedAdvice = ["what should i do next", "what should i try next", "what s next", "next step"]
             .contains { normalized.hasPrefix($0 + " ") }
         if unrelatedAdvice && named.isEmpty && !MemoryIdentity.mentions("project", in: last.content) { return nil }

@@ -1,5 +1,11 @@
 import Foundation
 
+struct WeatherCredit: Codable, Equatable {
+    let legalURL: URL
+    let lightMarkURL: URL
+    let darkMarkURL: URL
+}
+
 // MARK: - Message
 
 struct Message: Identifiable, Codable {
@@ -10,6 +16,7 @@ struct Message: Identifiable, Codable {
     var isStreaming: Bool = false
     var memoryReferences: [String]? = nil
     var isPrivateRecall: Bool? = nil
+    var weatherCredit: WeatherCredit? = nil
     var lifeMemoryReference: String? = nil
     var followUpMeetingReferences: [String]? = nil
     var peopleRecallChoices: [String]? = nil

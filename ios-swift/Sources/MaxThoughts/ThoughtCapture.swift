@@ -6,11 +6,12 @@ import Foundation
 final class ThoughtCapture: ObservableObject {
     @Published private(set) var recording = false
     @Published private(set) var starting = false
+    @Published private(set) var finishing = false
     @Published var error: String?
     @Published private(set) var transcript = ""
     #if os(iOS)
     private var previewSubscription: AnyCancellable?
-    private var interruptionSubscription: AnyCancellable?
+    private var ownsSession = false
     #endif
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
@@ -18,7 +19,7 @@ final class ThoughtCapture: ObservableObject {
     private var limit: Task<Void, Never>?
 
     func start(onLimit: @escaping @MainActor () -> Void) async {
-        guard recorder == nil, !starting else { return }
+        guard recorder == nil, !starting, !recording, !finishing else { return }
         starting = true
         defer { starting = false }
         error = nil
@@ -30,10 +31,8 @@ final class ThoughtCapture: ObservableObject {
         do {
             try await voice.startRecording(localOnly: true)
             voice.onThoughtInterruption = onLimit
+            ownsSession = true
             previewSubscription = voice.transcriptUpdates.sink { [weak self] in self?.transcript = $0 }
-            interruptionSubscription = voice.recordingUpdates.dropFirst().sink { [weak self] active in
-                if !active, self?.recording == true { self?.recording = false }
-            }
             error = voice.transcriptionNotice
             recording = true
             limit = Task {
@@ -72,17 +71,30 @@ final class ThoughtCapture: ObservableObject {
         #endif
     }
 
-    func finish() -> Data? {
+    func finish() async -> Data? {
+        guard recording, !finishing else { return nil }
+        finishing = true
+        defer { finishing = false; recording = false }
         limit?.cancel()
         limit = nil
         #if os(iOS)
-        guard previewSubscription != nil else { return nil }
+        guard ownsSession else { return nil }
+        let voice = VoiceService.shared
+        let finalized = await voice.finishThoughtRecording()
+        guard ownsSession else { return nil }
+        ownsSession = false
         previewSubscription = nil
-        interruptionSubscription = nil
-        recording = false
-        let data = VoiceService.shared.finishThoughtAudio()
-        VoiceService.shared.onRecordingLimit = nil
-        return data.flatMap { compressedAudio($0) }
+        guard let finalized else {
+            error = "The recording was interrupted. Try again."
+            return nil
+        }
+        transcript = finalized.transcript
+        guard let wave = finalized.audio else {
+            error = "No audio could be recovered. You can still save the transcript."
+            return nil
+        }
+        // Keep WAV as a playable fallback if compression fails.
+        return await Task.detached(priority: .userInitiated) { Self.compressedAudio(wave) }.value
         #else
         recorder?.stop()
         recorder = nil
@@ -98,8 +110,22 @@ final class ThoughtCapture: ObservableObject {
         #endif
     }
 
+    func discard() {
+        limit?.cancel(); limit = nil
+        #if os(iOS)
+        if ownsSession { VoiceService.shared.stopRecording() }
+        ownsSession = false
+        previewSubscription = nil
+        #else
+        recorder?.stop(); recorder = nil
+        if let recordingFile { try? FileManager.default.removeItem(at: recordingFile) }
+        recordingFile = nil
+        #endif
+        recording = false
+    }
+
     #if os(iOS)
-    private func compressedAudio(_ wave: Data) -> Data? {
+    nonisolated private static func compressedAudio(_ wave: Data) -> Data {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let source = temporary.appendingPathExtension("wav")
         let destination = temporary.appendingPathExtension("m4a")
@@ -108,7 +134,7 @@ final class ThoughtCapture: ObservableObject {
             try? FileManager.default.removeItem(at: destination)
         }
         do {
-            try wave.write(to: source)
+            try wave.write(to: source, options: .completeFileProtection)
             let input = try AVAudioFile(forReading: source)
             let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000,
                                           AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 24000]

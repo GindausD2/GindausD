@@ -625,6 +625,7 @@ private struct BriefingSheet: View {
 
     // Local date for the time picker
     @State private var briefingTime: Date
+    @ObservedObject private var briefing = BriefingService.shared
 
     init(settings: Binding<AppSettings>, onSave: @escaping () -> Void) {
         _settings = settings
@@ -647,16 +648,20 @@ private struct BriefingSheet: View {
                         if enabled {
                             BriefingService.shared.schedule(
                                 hour: settings.briefingHour,
-                                minute: settings.briefingMinute
+                                minute: settings.briefingMinute,
+                                requestPermission: true
                             )
                         } else {
                             BriefingService.shared.cancel()
                         }
                     }
                 } footer: {
-                    Text("Max sends a morning notification. Tap it to hear your available calendar, weather, and reminder summary. This is not a system alarm. Gmail must be connected for email counts. Missed-call history is not available to Max.")
+                    Text("Tap the notification to see your available calendar, weather, reminders, and commitments.")
                 }
 
+                if let notice = briefing.schedulingNotice {
+                    Section { Text(notice).foregroundStyle(.secondary) }
+                }
                 if settings.briefingEnabled {
                     Section {
                         DatePicker(
@@ -671,7 +676,8 @@ private struct BriefingSheet: View {
                             onSave()
                             BriefingService.shared.schedule(
                                 hour: settings.briefingHour,
-                                minute: settings.briefingMinute
+                                minute: settings.briefingMinute,
+                                requestPermission: true
                             )
                         }
                     } header: {
@@ -681,7 +687,7 @@ private struct BriefingSheet: View {
                         let m = settings.briefingMinute
                         let label = String(format: "%d:%02d %@",
                                           h % 12 == 0 ? 12 : h % 12, m, h < 12 ? "AM" : "PM")
-                        Text("Your briefing will arrive every day at \(label).")
+                        Text("Daily notification preference: \(label).")
                     }
 
                     Section {

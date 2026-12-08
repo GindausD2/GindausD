@@ -24,6 +24,8 @@ struct ThoughtsView: View {
     @State private var alertEditor: AlertEditor?
     @State private var message: String?
     @State private var recordingTask: Task<Void, Never>?
+    @State private var finishTask: Task<Void, Never>?
+    @State private var draftScope: String?
 
     init(store: ThoughtStore, scope: String?, canSync: Bool = true,
          prepareRecording: @escaping () -> Void = {}, captureRequested: Binding<Bool> = .constant(false)) {
@@ -155,7 +157,8 @@ struct ThoughtsView: View {
                             }
                         }
                         #endif
-                        Button("Stop recording", action: finishRecording)
+                        Button(capture.finishing ? "Finishing…" : "Stop recording", action: finishRecording)
+                            .disabled(capture.finishing)
                     } else {
                         Button(draftAudio == nil ? "Record thought" : "Record again") {
                             prepareRecording()
@@ -166,7 +169,7 @@ struct ThoughtsView: View {
                         .disabled(capture.starting)
                     }
                     #if !os(watchOS)
-                    if !capture.recording && !draftTranscript.isEmpty {
+                    if !capture.recording && (draftAudio != nil || !draftTranscript.isEmpty) {
                         Text("Transcript").font(.headline)
                         TextEditor(text: $draftTranscript).frame(minHeight: 90)
                             .accessibilityLabel("Edit transcript")
@@ -181,6 +184,7 @@ struct ThoughtsView: View {
                 }
                 .padding()
             }
+            .interactiveDismissDisabled(capture.recording || capture.finishing)
         }
         .sheet(item: $alertEditor) { editor in
             if let scope {
@@ -190,8 +194,17 @@ struct ThoughtsView: View {
     }
 
     private func finishRecording() {
-        draftTranscript = capture.transcript
-        draftAudio = capture.finish()
+        guard finishTask == nil, capture.recording else { return }
+        let expected = scope
+        finishTask = Task { @MainActor in
+            let audio = await capture.finish()
+            guard !Task.isCancelled, showingEditor, scope == expected else { return }
+            defer { finishTask = nil }
+            if audio != nil || !capture.transcript.isEmpty {
+                draftAudio = audio
+                draftTranscript = capture.transcript
+            }
+        }
     }
 
     @ViewBuilder private func transcriptActions(_ text: String) -> some View {
@@ -206,7 +219,8 @@ struct ThoughtsView: View {
     }
 
     private func openEditor() {
-        guard scope != nil, !showingEditor else { return }
+        guard let scope, !showingEditor else { return }
+        draftScope = scope
         title = ""
         message = nil
         draftAudio = nil
@@ -216,21 +230,28 @@ struct ThoughtsView: View {
 
     private func discardCapture() {
         recordingTask?.cancel()
-        _ = capture.finish()
+        finishTask?.cancel()
+        finishTask = nil
+        capture.discard()
         capture.stopPlayback()
+        draftScope = nil
         draftAudio = nil
         draftTranscript = ""
         capture.error = nil
     }
 
     private func save() {
+        guard let draftScope, draftScope == scope else {
+            message = "Your account changed. Open a new thought to continue."
+            return
+        }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let transcript = draftTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         let headline = name.isEmpty ? (transcript.components(separatedBy: .newlines).first ?? "") : name
         let thought = MaxThought(title: headline.isEmpty ? "Voice thought" : String(headline.prefix(160)),
                                  source: Self.device, audio: draftAudio, transcript: transcript.isEmpty ? nil : transcript)
         do {
-            try store.save(thought)
+            try store.save(thought, expectedScope: draftScope)
             selectedID = thought.id
             message = nil
             showingEditor = false

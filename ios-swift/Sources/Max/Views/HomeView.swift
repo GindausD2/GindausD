@@ -202,7 +202,7 @@ struct HomeView: View {
                 viewModel.loadMessages()
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { viewModel.endConversation() }
+                if phase == .background && !playback.ownsThoughtRecording { viewModel.endConversation() }
                 if phase == .active { handlePendingShortcut() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .maxQuickReply)) { notification in
@@ -224,6 +224,12 @@ struct HomeView: View {
                     isTyping = false
                     composerFocused = false
                     viewModel.startNewChat()
+                }, onContinue: { id, scope in
+                    guard viewModel.continueConversation(id: id, scope: scope) else { return }
+                    pendingImage = nil
+                    isTyping = false
+                    composerFocused = false
+                    showHistory = false
                 })
             }
             .sheet(item: Binding(get: { reminderApproval.pending }, set: { if $0 == nil { reminderApproval.cancel() } })) { proposal in
@@ -287,6 +293,9 @@ struct HomeView: View {
             .sheet(isPresented: $showProjectResume) {
                 ProjectResumeView(account: StorageService.shared.accountScope)
             }
+            .sheet(item: $viewModel.commitmentReview) { review in
+                CommitmentEditor(review: review) { viewModel.didSaveCommitment(scope: review.scope) }
+            }
             .sheet(item: $viewModel.thoughtDraft) { draft in
                 AddFactView(account: draft.account, capturedText: draft.text, captureNotice: draft.notice) {}
             }
@@ -344,7 +353,7 @@ struct HomeView: View {
         showVisualIntelligence = false
         let result = liveActivity.startPersistentSession()
         if action == .saveThought {
-            viewModel.startThoughtCapture()
+            openThoughtRecording()
         } else if action == .voice {
             viewModel.activateVoice()
         } else {
@@ -446,6 +455,7 @@ struct HomeView: View {
                             ForEach(viewModel.messages) { msg in
                                 VStack(alignment: .leading, spacing: 4) {
                                     TranscriptBubble(message: msg, isStreaming: msg.isStreaming)
+                                    if let credit = msg.weatherCredit { WeatherCreditLink(credit: credit).padding(.horizontal, 20) }
                                     meetingLinks(for: msg)
                                     ForEach(msg.memoryReferences ?? [], id: \.self) { id in
                                         if let fact = StorageService.shared.recallFacts().first(where: { $0.id == id }) {
@@ -683,7 +693,8 @@ struct HomeView: View {
                 composerFocused = false
                 showEmailBrief = true
             }
-            Button("Save a thought", systemImage: "mic.badge.plus") { viewModel.startThoughtCapture() }
+            Button("Save a thought", systemImage: "mic.badge.plus", action: openThoughtRecording)
+            Button("Dictate a memory", systemImage: "brain") { viewModel.startThoughtCapture() }
             Button("Project Resume", systemImage: "arrow.uturn.right") {
                 viewModel.endConversation()
                 composerFocused = false
@@ -762,14 +773,16 @@ struct HomeView: View {
         .glassCard(cornerRadius: 34, depth: .regular)
     }
 
+    private func openThoughtRecording() {
+        guard thoughtScope != nil else { return }
+        composerFocused = false
+        recordThoughtRequested = true
+        if !showThoughtsDock { showThoughts = true }
+    }
+
     private var homeCaptureShortcuts: some View {
         HStack(spacing: 16) {
-            Button {
-                guard thoughtScope != nil else { return }
-                composerFocused = false
-                recordThoughtRequested = true
-                if !showThoughtsDock { showThoughts = true }
-            } label: {
+            Button(action: openThoughtRecording) {
                 Label("Record", systemImage: "waveform").frame(minHeight: 44)
             }
             .accessibilityLabel("Record a thought")
@@ -920,6 +933,23 @@ struct HomeView: View {
     }
 }
 
+private struct WeatherCreditLink: View {
+    let credit: WeatherCredit
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Link(destination: credit.legalURL) {
+            AsyncImage(url: colorScheme == .dark ? credit.darkMarkURL : credit.lightMarkURL) { image in
+                image.resizable().scaledToFit()
+            } placeholder: {
+                Text("Apple Weather").font(.caption)
+            }
+            .frame(height: 20)
+        }
+        .accessibilityLabel("Apple Weather data attribution")
+    }
+}
+
 // MARK: - HomeViewModel
 
 @MainActor
@@ -942,6 +972,7 @@ final class HomeViewModel: ObservableObject {
         let notice: String?
     }
     @Published var thoughtDraft: ThoughtDraft?
+    @Published var commitmentReview: CommitmentReview?
     private var capturingThought = false
 
     private let storage = StorageService.shared
@@ -1019,8 +1050,10 @@ final class HomeViewModel: ObservableObject {
         }
         loadedScope = storage.accountScope
         messages = storage.loadMessages()
-        // If there are existing messages from a previous session, assign them a stable ID
-        // so resuming an app session keeps the archive up to date.
+        if let id = storage.activeConversationID {
+            currentConversationId = id
+            conversationStartedAt = storage.loadConversations().first { $0.id == id }?.startedAt ?? messages.first?.timestamp ?? .now
+        }
     }
 
     func clearHistory() {
@@ -1036,6 +1069,21 @@ final class HomeViewModel: ObservableObject {
         prefersTextReplyForDraft = false
         currentConversationId = UUID().uuidString
         conversationStartedAt = Date()
+    }
+
+    func continueConversation(id: String, scope: String) -> Bool {
+        guard loadedScope == scope, storage.accountScope == scope,
+              let selected = storage.loadConversations().first(where: { $0.id == id }) else { return false }
+        endConversation()
+        archiveCurrentConversation()
+        inputText = ""
+        prefersTextReplyForDraft = false
+        currentConversationId = selected.id
+        conversationStartedAt = selected.startedAt
+        messages = selected.messages
+        storage.saveActiveConversationID(selected.id)
+        storage.saveMessages(messages)
+        return true
     }
 
     private func pushToWidget(_ text: String) {
@@ -1061,6 +1109,7 @@ final class HomeViewModel: ObservableObject {
             updatedAt: Date()
         )
         storage.saveConversation(conv)
+        storage.saveActiveConversationID(currentConversationId)
     }
 
     func reviewCloudAIIfNeeded() -> Bool {
@@ -1075,7 +1124,8 @@ final class HomeViewModel: ObservableObject {
     func sendTextMessage(imageData: Data? = nil) -> Bool {
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || imageData != nil, conversationState == .idle, !isDictating, !isTranscribing, !startingVoice else { return false }
-        guard reviewCloudAIIfNeeded() else { return false }
+        let local = imageData == nil && isLocalRequest(text)
+        guard local || reviewCloudAIIfNeeded() else { return false }
         let allowSpeech = !prefersTextReplyForDraft
         inputText = ""
         prefersTextReplyForDraft = false
@@ -1162,13 +1212,11 @@ final class HomeViewModel: ObservableObject {
             let snapshot = await BriefingService.shared.snapshot()
             guard turnID == briefingID, !Task.isCancelled, storage.accountScope == scope else { return }
             conversationState = .idle
-            addUserMessage("Good morning — give me my daily briefing.")
-            if kMaxAPIBaseURL.isEmpty || !storage.allowsCloudAI(scope: scope) {
-                messages.append(Message(role: "assistant", content: snapshot))
-                storage.saveMessages(messages)
-                archiveCurrentConversation()
-                if storage.loadSettings().voiceEnabled { playSpeech(snapshot) }
-            } else { streamResponse(userText: "Summarize this verified snapshot warmly. Do not invent missing sources.\n" + snapshot) }
+            addUserMessage("Give me my daily briefing.")
+            var reply = Message(role: "assistant", content: snapshot.text)
+            reply.weatherCredit = snapshot.credit
+            if let index = messages.indices.last { appendPrivateMemoryReply(reply, userIndex: index) }
+            if storage.loadSettings().voiceEnabled { playSpeech(snapshot.spoken) }
         }
     }
 
@@ -1185,6 +1233,7 @@ final class HomeViewModel: ObservableObject {
     func endConversation() {
         capturingThought = false
         thoughtDraft = nil
+        commitmentReview = nil
         FactApproval.shared.cancel()
         LifeMemoryApproval.shared.cancel()
         ReminderApprovalService.shared.cancel()
@@ -1326,7 +1375,7 @@ final class HomeViewModel: ObservableObject {
                 dictationError = notice
                 return
             }
-            guard reviewCloudAIIfNeeded() else {
+            guard isLocalRequest(transcription) || reviewCloudAIIfNeeded() else {
                 continuousActive = false
                 inputText += (inputText.isEmpty ? "" : " ") + transcription
                 prefersTextReplyForDraft = true
@@ -1411,8 +1460,63 @@ final class HomeViewModel: ObservableObject {
         return true
     }
 
+    private func isLocalRequest(_ text: String) -> Bool {
+        CommitmentCommand.draft(text) != nil || LocalWeatherRequest.recognizes(text)
+            || storage.projectResumeAnswer(messages: messages + [Message(role: "user", content: text)]) != nil
+            || storage.answerKnownFact(text) != nil
+    }
+
+    func didSaveCommitment(scope: String) {
+        guard scope == storage.accountScope else { return }
+        messages.append(Message(role: "assistant", content: "Commitment saved. Open Your day → Commitments to set a reminder."))
+        messages[messages.count - 1].isPrivateRecall = true
+        storage.saveMessages(messages)
+        archiveCurrentConversation()
+    }
+
+    private func respondToLocalRequest(_ text: String, allowSpeech: Bool) -> Bool {
+        guard let index = messages.indices.last, messages[index].role == "user" else { return false }
+        if let draft = CommitmentCommand.draft(text) {
+            messages[index].isPrivateRecall = true
+            storage.saveMessages(messages)
+            continuousActive = false
+            conversationState = .idle
+            commitmentReview = CommitmentReview(draft: draft, scope: storage.accountScope)
+            return true
+        }
+        if let (answer, references) = storage.projectResumeAnswer(messages: messages) ?? storage.answerKnownFact(text) {
+            var reply = Message(role: "assistant", content: answer)
+            reply.memoryReferences = references
+            appendPrivateMemoryReply(reply, userIndex: index)
+            return true
+        }
+        guard LocalWeatherRequest.recognizes(text) else { return false }
+        let scope = storage.accountScope
+        let weatherTurn = UUID()
+        turnID = weatherTurn
+        conversationState = .thinking
+        streamTask = Task { @MainActor [weak self] in
+            let result = await CurrentWeatherService.lookup()
+            guard let self, !Task.isCancelled, self.turnID == weatherTurn, self.storage.accountScope == scope,
+                  self.messages.indices.contains(index) else { return }
+            let answer: String
+            var credit: WeatherCredit?
+            switch result {
+            case .forecast(let text, let source): answer = text; credit = source
+            case .locationUnavailable: answer = "I couldn’t get your current location. Check Max’s location permission or try again when location is available."
+            case .weatherUnavailable: answer = "Apple Weather is unavailable right now. Try again in a moment."
+            }
+            var message = Message(role: "assistant", content: answer)
+            message.weatherCredit = credit
+            self.appendPrivateMemoryReply(message, userIndex: index)
+            if allowSpeech && self.storage.loadSettings().voiceEnabled { self.playSpeech(answer) }
+        }
+        return true
+    }
+
     private func streamResponse(userText: String, imageData: Data? = nil, allowSpeech: Bool = true) {
-        if imageData == nil, respondToFollowUps(userText) || respondToPeopleRecall(userText) { return }
+        if imageData == nil, respondToLocalRequest(userText, allowSpeech: allowSpeech)
+            || respondToFollowUps(userText) || respondToPeopleRecall(userText) { return }
         let settings = storage.loadSettings()
         let thisTurn = UUID(); turnID = thisTurn
         conversationState = .thinking

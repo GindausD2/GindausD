@@ -23,7 +23,7 @@ struct SaveMaxThoughtIntent: AppIntent {
         guard !title.isEmpty else { return .result(dialog: "There was no thought to save.") }
         let store = ThoughtStore.shared
         store.open(scope: accountID.lowercased())
-        try store.save(MaxThought(title: String(title.prefix(160)), source: "Shortcut"))
+        try store.save(MaxThought(title: String(title.prefix(160)), source: "Shortcut"), expectedScope: accountID.lowercased())
         if user.isDemo == false && store.syncEnabled { await store.sync() }
         return .result(dialog: "Saved in Max.")
     }

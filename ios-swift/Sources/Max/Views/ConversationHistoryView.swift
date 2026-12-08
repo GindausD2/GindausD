@@ -4,11 +4,14 @@ import SwiftUI
 
 struct ConversationHistoryView: View {
     var onNewChat: (() -> Void)? = nil
+    var onContinue: ((String, String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var conversations: [Conversation] = []
     @State private var selected: Conversation? = nil
     @State private var searchText: String = ""
+    @State private var openedScope: String?
+    @ObservedObject private var auth = AuthService.shared
 
     private let storage = StorageService.shared
 
@@ -90,9 +93,22 @@ struct ConversationHistoryView: View {
                 }
             }
         }
-        .onAppear { conversations = storage.loadConversations() }
+        .onAppear {
+            openedScope = storage.accountScope
+            conversations = storage.loadConversations()
+        }
+        .onChange(of: auth.currentUser?.storageScope) { _, _ in
+            guard openedScope != storage.accountScope else { return }
+            selected = nil
+            conversations = []
+            dismiss()
+        }
         .sheet(item: $selected) { conv in
-            ConversationReplayView(conversation: conv)
+            ConversationReplayView(conversation: conv, onContinue: onContinue == nil ? nil : {
+                guard let openedScope, openedScope == storage.accountScope else { return }
+                selected = nil
+                onContinue?(conv.id, openedScope)
+            })
         }
     }
 
@@ -118,6 +134,7 @@ struct ConversationHistoryView: View {
     // MARK: - Delete
 
     private func deleteItems(in group: [Conversation], at offsets: IndexSet) {
+        guard openedScope == storage.accountScope else { return }
         for idx in offsets {
             storage.deleteConversation(id: group[idx].id)
         }
@@ -171,6 +188,7 @@ private struct ConversationRow: View {
 
 struct ConversationReplayView: View {
     let conversation: Conversation
+    var onContinue: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -205,6 +223,11 @@ struct ConversationReplayView: View {
             .navigationTitle(conversation.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let onContinue {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Continue", action: onContinue)
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") { dismiss() }
                 }
