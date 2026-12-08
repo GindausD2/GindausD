@@ -113,7 +113,8 @@ final class BriefingService: ObservableObject {
         lines.append(reminders.isEmpty ? "Reminders: none due today or overdue." : "Reminders: " + reminders.prefix(5).map(\.title).joined(separator: "; "))
 
         var credit: WeatherCredit?
-        if case .forecast(let report, let source) = await weather {
+        let weatherResult = await weather
+        if case .forecast(let report, let source) = weatherResult {
             lines.append(report)
             credit = source
         }
