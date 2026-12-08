@@ -9,7 +9,7 @@ final class ThoughtStoreTests: XCTestCase {
         let store = ThoughtStore(directory: directory)
         let thought = MaxThought(title: "Morning run", source: "iPhone", audio: Data([1, 2]), transcript: "An idea after my run.")
         store.open(scope: "account-a")
-        try store.save(thought)
+        try store.save(thought, expectedScope: "account-a")
 
         let reopened = ThoughtStore(directory: directory)
         reopened.open(scope: "account-b")
@@ -23,6 +23,20 @@ final class ThoughtStoreTests: XCTestCase {
         try reopened.removeLocal(scope: "account-a")
         reopened.open(scope: "account-a")
         XCTAssertTrue(reopened.thoughts.isEmpty)
+    }
+
+    @MainActor
+    func testPreviousAccountDraftCannotBeSavedToCurrentAccount() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ThoughtStore(directory: directory)
+        store.open(scope: "a")
+        let draft = MaxThought(title: "Private", source: "iPhone", audio: Data([1, 2]), transcript: "From A")
+        store.open(scope: "b")
+        XCTAssertThrowsError(try store.save(draft, expectedScope: "a"))
+        XCTAssertTrue(store.thoughts.isEmpty)
+        store.open(scope: "a")
+        XCTAssertTrue(store.thoughts.isEmpty)
     }
 
     func testAnExistingThoughtDecodesWithoutATranscript() throws {

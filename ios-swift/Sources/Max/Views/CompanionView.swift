@@ -210,6 +210,7 @@ private struct CompanionAddSheet: View {
                 guard !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { error = "Write something to save."; saving = false; return }
                 guard StorageService.shared.saveNote(title: title, content: details) != nil else {
                     error = "The note couldn’t be saved."
+                    saving = false
                     return
                 }
                 onSave(); dismiss(); return

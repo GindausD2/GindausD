@@ -25,6 +25,7 @@ struct ThoughtsView: View {
     @State private var message: String?
     @State private var recordingTask: Task<Void, Never>?
     @State private var finishTask: Task<Void, Never>?
+    @State private var draftScope: String?
 
     init(store: ThoughtStore, scope: String?, canSync: Bool = true,
          prepareRecording: @escaping () -> Void = {}, captureRequested: Binding<Bool> = .constant(false)) {
@@ -218,7 +219,8 @@ struct ThoughtsView: View {
     }
 
     private func openEditor() {
-        guard scope != nil, !showingEditor else { return }
+        guard let scope, !showingEditor else { return }
+        draftScope = scope
         title = ""
         message = nil
         draftAudio = nil
@@ -232,19 +234,24 @@ struct ThoughtsView: View {
         finishTask = nil
         capture.discard()
         capture.stopPlayback()
+        draftScope = nil
         draftAudio = nil
         draftTranscript = ""
         capture.error = nil
     }
 
     private func save() {
+        guard let draftScope, draftScope == scope else {
+            message = "Your account changed. Open a new thought to continue."
+            return
+        }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let transcript = draftTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         let headline = name.isEmpty ? (transcript.components(separatedBy: .newlines).first ?? "") : name
         let thought = MaxThought(title: headline.isEmpty ? "Voice thought" : String(headline.prefix(160)),
                                  source: Self.device, audio: draftAudio, transcript: transcript.isEmpty ? nil : transcript)
         do {
-            try store.save(thought)
+            try store.save(thought, expectedScope: draftScope)
             selectedID = thought.id
             message = nil
             showingEditor = false

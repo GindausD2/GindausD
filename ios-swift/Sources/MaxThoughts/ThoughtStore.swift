@@ -78,8 +78,8 @@ final class ThoughtStore: ObservableObject {
         publish()
     }
 
-    func save(_ thought: MaxThought) throws {
-        guard let file else { throw CocoaError(.fileWriteNoPermission) }
+    func save(_ thought: MaxThought, expectedScope: String) throws {
+        guard expectedScope == scope, let file else { throw CocoaError(.fileWriteNoPermission) }
         if local.isEmpty && FileManager.default.fileExists(atPath: file.path) {
             local = try JSONDecoder().decode([MaxThought].self, from: Data(contentsOf: file))
         }
