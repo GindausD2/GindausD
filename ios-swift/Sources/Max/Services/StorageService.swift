@@ -137,8 +137,17 @@ final class StorageService {
         }
     }
 
+    var activeConversationID: String? {
+        UserDefaults.standard.string(forKey: scoped("max:activeConversation"))
+    }
+
+    func saveActiveConversationID(_ id: String) {
+        UserDefaults.standard.set(id, forKey: scoped("max:activeConversation"))
+    }
+
     func clearMessages() {
         removeData(for: messagesKey)
+        removeData(for: "max:activeConversation")
     }
 
     // MARK: - Settings
@@ -191,19 +200,21 @@ final class StorageService {
         return notes
     }
 
-    func saveNotes(_ notes: [Note]) {
-        if let data = try? encoder.encode(notes) {
-            UserDefaults.standard.set(data, forKey: scoped(notesKey))
-        }
+    private func saveNotes(_ notes: [Note]) -> Bool {
+        guard let data = try? encoder.encode(notes) else { return false }
+        let key = scoped(notesKey)
+        UserDefaults.standard.set(data, forKey: key)
+        return UserDefaults.standard.data(forKey: key) == data
     }
 
     @discardableResult
-    func saveNote(title: String, content: String) -> Note {
+    func saveNote(title: String, content: String) -> Note? {
+        guard accountScope != "signed-out", !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              readData(for: notesKey).map({ (try? decoder.decode([Note].self, from: $0)) != nil }) ?? true else { return nil }
         var notes = loadNotes()
         let note = Note(title: title, content: content)
         notes.append(note)
-        saveNotes(notes)
-        return note
+        return saveNotes(notes) ? note : nil
     }
 
     @discardableResult
@@ -212,8 +223,7 @@ final class StorageService {
         var notes = loadNotes()
         guard notes.contains(where: { $0.id == id }) else { return false }
         notes.removeAll { $0.id == id }
-        saveNotes(notes)
-        return true
+        return saveNotes(notes)
     }
 
     @discardableResult
@@ -226,8 +236,7 @@ final class StorageService {
         if let title { notes[idx].title = title.trimmingCharacters(in: .whitespacesAndNewlines) }
         if let content { notes[idx].content = content.trimmingCharacters(in: .whitespacesAndNewlines) }
         notes[idx].updatedAt = Date()
-        saveNotes(notes)
-        return true
+        return saveNotes(notes)
     }
 
     // MARK: - Memories
@@ -260,7 +269,8 @@ final class StorageService {
     func chatContext(_ messages: [Message]) -> [Message] {
         guard let latest = messages.lastIndex(where: { $0.role == "user" }) else { return messages }
         if isProjectMemoryQuestion(messages[latest].content) { return [messages[latest]] }
-        guard let cutoff = factLedger()?.transcriptCutoff else { return messages }
+        guard let ledger = factLedger() else { return [messages[latest]] }
+        guard let cutoff = ledger.transcriptCutoff else { return messages }
         return messages.enumerated().compactMap { index, message in
             index == latest || message.timestamp > cutoff ? message : nil
         }

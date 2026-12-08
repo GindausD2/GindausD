@@ -24,6 +24,7 @@ struct ThoughtsView: View {
     @State private var alertEditor: AlertEditor?
     @State private var message: String?
     @State private var recordingTask: Task<Void, Never>?
+    @State private var finishTask: Task<Void, Never>?
 
     init(store: ThoughtStore, scope: String?, canSync: Bool = true,
          prepareRecording: @escaping () -> Void = {}, captureRequested: Binding<Bool> = .constant(false)) {
@@ -155,7 +156,8 @@ struct ThoughtsView: View {
                             }
                         }
                         #endif
-                        Button("Stop recording", action: finishRecording)
+                        Button(capture.finishing ? "Finishing…" : "Stop recording", action: finishRecording)
+                            .disabled(capture.finishing)
                     } else {
                         Button(draftAudio == nil ? "Record thought" : "Record again") {
                             prepareRecording()
@@ -166,7 +168,7 @@ struct ThoughtsView: View {
                         .disabled(capture.starting)
                     }
                     #if !os(watchOS)
-                    if !capture.recording && !draftTranscript.isEmpty {
+                    if !capture.recording && (draftAudio != nil || !draftTranscript.isEmpty) {
                         Text("Transcript").font(.headline)
                         TextEditor(text: $draftTranscript).frame(minHeight: 90)
                             .accessibilityLabel("Edit transcript")
@@ -181,6 +183,7 @@ struct ThoughtsView: View {
                 }
                 .padding()
             }
+            .interactiveDismissDisabled(capture.recording || capture.finishing)
         }
         .sheet(item: $alertEditor) { editor in
             if let scope {
@@ -190,8 +193,17 @@ struct ThoughtsView: View {
     }
 
     private func finishRecording() {
-        draftTranscript = capture.transcript
-        draftAudio = capture.finish()
+        guard finishTask == nil, capture.recording else { return }
+        let expected = scope
+        finishTask = Task { @MainActor in
+            let audio = await capture.finish()
+            guard !Task.isCancelled, showingEditor, scope == expected else { return }
+            defer { finishTask = nil }
+            if audio != nil || !capture.transcript.isEmpty {
+                draftAudio = audio
+                draftTranscript = capture.transcript
+            }
+        }
     }
 
     @ViewBuilder private func transcriptActions(_ text: String) -> some View {
@@ -216,7 +228,9 @@ struct ThoughtsView: View {
 
     private func discardCapture() {
         recordingTask?.cancel()
-        _ = capture.finish()
+        finishTask?.cancel()
+        finishTask = nil
+        capture.discard()
         capture.stopPlayback()
         draftAudio = nil
         draftTranscript = ""

@@ -285,7 +285,7 @@ final class V1Tests: XCTestCase {
         await isolated {
             let store = StorageService.shared
             let scope = store.accountScope
-            let note = store.saveNote(title: "Original", content: "First draft")
+            guard let note = store.saveNote(title: "Original", content: "First draft") else { return XCTFail("Expected the note to save") }
             let storedNoteDate = store.loadNotes().first { $0.id == note.id }?.createdAt
             store.saveNote(title: "Keep", content: "Unrelated note")
             XCTAssertTrue(store.updateNote(id: note.id, title: "Updated", content: "New draft", accountScope: scope))
@@ -312,7 +312,7 @@ final class V1Tests: XCTestCase {
         await isolated {
             let store = StorageService.shared
             let scope = store.accountScope
-            let note = store.saveNote(title: "Forget", content: "Draft")
+            guard let note = store.saveNote(title: "Forget", content: "Draft") else { return XCTFail("Expected the note to save") }
             XCTAssertTrue(store.deleteNote(id: note.id, accountScope: scope))
             XCTAssertFalse(store.updateNote(id: note.id, content: "Old editor", accountScope: scope))
             store.rememberFact(key: "Favorite", value: "Blue")
@@ -332,7 +332,7 @@ final class V1Tests: XCTestCase {
         await isolated {
             let store = StorageService.shared
             let previousAccount = "previous-account"
-            let note = store.saveNote(title: "Current account", content: "Private")
+            guard let note = store.saveNote(title: "Current account", content: "Private") else { return XCTFail("Expected the note to save") }
             store.rememberFact(key: "Favorite", value: "Keep this")
             let card = MemoryCard(category: .other, content: "Private card")
             XCTAssertTrue(store.saveMemoryCard(card, accountScope: store.accountScope))

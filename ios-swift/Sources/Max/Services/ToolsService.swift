@@ -115,7 +115,9 @@ final class ToolsService {
               let content = input["content"] as? String else {
             return encodeResult(["error": "Missing title or content"])
         }
-        let note = StorageService.shared.saveNote(title: title, content: content)
+        guard let note = StorageService.shared.saveNote(title: title, content: content) else {
+            return encodeResult(["error": "The note couldn’t be saved."])
+        }
         return encodeResult([
             "success": true,
             "id": note.id,

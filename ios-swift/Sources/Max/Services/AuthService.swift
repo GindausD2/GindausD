@@ -33,7 +33,9 @@ final class AuthService: ObservableObject {
     @Published var currentUser: AuthUser? {
         didSet {
             let scope = currentUser?.storageScope ?? "signed-out"
-            if scope != StorageService.shared.accountScope {
+            let changedScope = scope != StorageService.shared.accountScope
+            if changedScope {
+                CommitmentStore.shared.deactivate(scope: StorageService.shared.accountScope)
                 let ids = StorageService.shared.loadReminders().map(\.id) + [BriefingService.notificationID]
                 UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
@@ -54,6 +56,7 @@ final class AuthService: ObservableObject {
             }
             ThoughtStore.shared.open(scope: currentUser?.id?.lowercased())
             StorageService.shared.setAccountScope(scope)
+            if changedScope { CommitmentStore.shared.reconcileRequests(scope: scope) }
             if oldValue?.id != currentUser?.id || oldValue?.isDemo != currentUser?.isDemo {
                 Task { await StoreKitService.shared.refreshEntitlements() }
             }
@@ -300,6 +303,7 @@ final class AuthService: ObservableObject {
             }
 
             try? ThoughtStore.shared.removeLocal(scope: accountID.lowercased())
+            try? CommitmentStore.shared.erase(scope: accountID)
 
             // Clear the verified account's local scope even if the active account changed.
             let defaults = UserDefaults.standard
