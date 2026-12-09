@@ -172,11 +172,16 @@ private struct MediumWidgetView: View {
 
                     Spacer(minLength: 0)
 
-                    Link(destination: URL(string: "maxapp://camera")!) {
-                        Label("Camera", systemImage: "viewfinder")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(widgetGlacier)
+                    HStack(spacing: 12) {
+                        Link(destination: URL(string: "maxapp://camera")!) {
+                            Label("Camera", systemImage: "viewfinder")
+                        }
+                        Link(destination: URL(string: "maxapp://thought")!) {
+                            Label("Thought", systemImage: "square.and.pencil")
+                        }
                     }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(widgetGlacier)
                     if let t = entry.lastMessageAt {
                         Text(relativeTime(t))
                             .font(.system(size: 10, weight: .medium))

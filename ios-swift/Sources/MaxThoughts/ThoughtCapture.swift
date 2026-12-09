@@ -85,6 +85,7 @@ final class ThoughtCapture: ObservableObject {
             return nil
         }
         transcript = finalized.transcript
+        if let notice = voice.transcriptionNotice { error = notice }
         guard let wave = finalized.audio else {
             error = "No audio could be recovered. You can still save the transcript."
             return nil

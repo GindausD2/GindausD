@@ -42,7 +42,12 @@ final class VerbatimAudioCapture: @unchecked Sendable {
         return limitReached
     }
 
-    func finish() -> Data? {
+    var hadConversionFailure: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return failed
+    }
+
+    func finish(allowPartial: Bool = false) -> Data? {
         lock.lock(); defer { lock.unlock() }
         guard !closed else { return nil }
         closed = true
@@ -61,7 +66,7 @@ final class VerbatimAudioCapture: @unchecked Sendable {
             }
         }
         defer { pcm.removeAll(keepingCapacity: false) }
-        guard !failed, pcm.count >= 3200 else { return nil }
+        guard (allowPartial || !failed), pcm.count >= 3200 else { return nil }
         return Self.wave(pcm)
     }
 

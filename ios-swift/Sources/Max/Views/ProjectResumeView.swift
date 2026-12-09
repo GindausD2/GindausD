@@ -6,11 +6,13 @@ struct ProjectResumeView: View {
     @State private var selected = ""
     @State private var snapshot: ProjectResume?
     @State private var editing: SavedMemoryTarget?
+    @State private var showConnectedMemory = false
     let account: String
 
     var body: some View {
         NavigationStack {
             Form {
+                Button("Connected Memory", systemImage: "point.3.connected.trianglepath.dotted") { showConnectedMemory = true }
                 if projects.isEmpty {
                     Text("Save an idea, decision, or next step with a project name to resume it here.")
                         .foregroundStyle(.secondary)
@@ -42,6 +44,9 @@ struct ProjectResumeView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear(perform: reload)
             .onChange(of: selected) { _, _ in reload() }
+            .sheet(isPresented: $showConnectedMemory) {
+                ConnectedMemoryView(request: ConnectedMemoryRequest(scope: account))
+            }
             .sheet(item: $editing) { SavedMemoryEditor(target: $0, accountScope: account, onSave: reload) }
         }
         .tint(Color(hex: "#315E73"))

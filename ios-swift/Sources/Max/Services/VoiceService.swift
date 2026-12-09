@@ -269,13 +269,15 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         onThoughtInterruption = nil
         audioEngine.stop()
         if inputTapInstalled { audioEngine.inputNode.removeTap(onBus: 0); inputTapInstalled = false }
-        let audio = audioCapture?.finish()
+        let audio = audioCapture?.finish(allowPartial: true)
+        let partial = audioCapture?.hadConversionFailure == true
         recognitionRequest?.endAudio()
         isRecording = false
         if recognitionRequest != nil { await recognitionFinish.wait(timeout: .seconds(1)) }
         guard recognitionID == finishingID, StorageService.shared.accountScope == scope else { return nil }
         let savedTranscript = transcript
         stopRecording()
+        if partial { transcriptionNotice = "Some audio couldn’t be read. Review the part Max recovered." }
         return (audio, savedTranscript)
     }
 
