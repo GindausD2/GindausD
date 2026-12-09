@@ -35,11 +35,7 @@ final class ThoughtCapture: ObservableObject {
             previewSubscription = voice.transcriptUpdates.sink { [weak self] in self?.transcript = $0 }
             error = voice.transcriptionNotice
             recording = true
-            limit = Task {
-                do { try await Task.sleep(for: .seconds(60)) }
-                catch { return }
-                onLimit()
-            }
+
         } catch is CancellationError {
             return
         } catch {
