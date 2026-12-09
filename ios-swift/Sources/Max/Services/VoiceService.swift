@@ -117,16 +117,22 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         try await startRecording(localOnly: false)
     }
 
-    func startRecording(localOnly: Bool) async throws {
+    func startRecording(localOnly: Bool, island: Bool = false) async throws {
         stopSpeaking()
         stopRecording()
         transcriptionNotice = nil
         let permissionID = recognitionID
-        let micAllowed = await AVAudioApplication.requestRecordPermission()
+        let micAllowed: Bool
+        if island { micAllowed = AVAudioApplication.shared.recordPermission == .granted }
+        else { micAllowed = await AVAudioApplication.requestRecordPermission() }
         guard recognitionID == permissionID, !Task.isCancelled else { throw CancellationError() }
         guard micAllowed else { throw VoiceError.microphoneDenied }
-        let speechStatus = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        let speechStatus: SFSpeechRecognizerAuthorizationStatus
+        if island { speechStatus = SFSpeechRecognizer.authorizationStatus() }
+        else {
+            speechStatus = await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+            }
         }
         guard recognitionID == permissionID, !Task.isCancelled else { throw CancellationError() }
         let recognizer = speechStatus == .authorized ? SFSpeechRecognizer(locale: Locale.current) : nil
@@ -134,7 +140,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
             guard speechStatus == .authorized else { throw VoiceError.speechDenied }
             guard recognizer?.isAvailable == true else { throw VoiceError.unavailable }
         }
-        guard UIApplication.shared.applicationState != .background else { throw VoiceError.unavailable }
+        guard island || UIApplication.shared.applicationState != .background else { throw VoiceError.unavailable }
         transcript = ""
         recognitionFinish = SpeechRecognitionFinish()
         let session = AVAudioSession.sharedInstance()
@@ -160,7 +166,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
                         }
                         if result.isFinal { self.recognitionFinish.complete() }
                         self.silenceTask?.cancel()
-                        if self.isRecording, self.onUtteranceEnd != nil, !self.transcript.isEmpty {
+                        if !island, self.isRecording, self.onUtteranceEnd != nil, !self.transcript.isEmpty {
                             self.silenceTask = Task { @MainActor [weak self] in
                                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                                 if self?.isRecording == true { self?.onUtteranceEnd?() }
@@ -179,7 +185,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         let input = audioEngine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { stopRecording(); throw VoiceError.unavailable }
-        let capturedAudio = VerbatimAudioCapture(inputFormat: format)
+        let capturedAudio = island ? nil : VerbatimAudioCapture(inputFormat: format)
         audioCapture = capturedAudio
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request?.append(buffer)
@@ -194,6 +200,20 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         inputTapInstalled = true
         do { audioEngine.prepare(); try audioEngine.start(); isRecording = true }
         catch { stopRecording(); throw error }
+    }
+
+    func finishIslandQuestion() async -> String? {
+        guard isRecording, let request = recognitionRequest else { return nil }
+        let id = recognitionID
+        audioEngine.stop()
+        if inputTapInstalled { audioEngine.inputNode.removeTap(onBus: 0); inputTapInstalled = false }
+        request.endAudio()
+        isRecording = false
+        await recognitionFinish.wait(timeout: .seconds(1))
+        guard recognitionID == id, !Task.isCancelled else { return nil }
+        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        stopRecording()
+        return text.isEmpty ? nil : text
     }
 
     func stopAndTranscribe() async -> String? {
@@ -301,7 +321,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
 
     // MARK: - Speech Synthesis
 
-    func speak(_ text: String, preferredVoice: String = "female") {
+    func speak(_ text: String, preferredVoice: String = "female", island: Bool = false) {
         stopSpeaking()
 
         let clean = ReplyText.speech(text)
@@ -375,7 +395,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 try Task.checkCancellation()
                 guard self.playbackID == attempt, StorageService.shared.accountScope == scope,
-                      UIApplication.shared.applicationState == .active else { return }
+                      (UIApplication.shared.applicationState == .active || island) else { return }
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                 let errorBody: [String: Any]? = http.statusCode == 200 || data.count > 8192
                     ? nil : (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -400,7 +420,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
             } catch {
                 guard !Task.isCancelled, self.playbackID == attempt,
                       StorageService.shared.accountScope == scope,
-                      UIApplication.shared.applicationState == .active else { return }
+                      (UIApplication.shared.applicationState == .active || island) else { return }
                 if paidVoice || StoreKitService.shared.isSubscribed {
                     self.playbackNotice = "Max voice couldn’t play this reply. You can still read it."
                 } else {

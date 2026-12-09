@@ -72,6 +72,7 @@ struct MaxApp: App {
                         scheduleBackgroundRefresh()
                     }
                     // When app becomes active, ensure the session is alive + refresh emails
+                    if phase == .active { IslandVoiceTurn.shared.cancel() }
                     if phase == .active && authService.currentUser != nil {
                         authService.expireDemoIfNeeded()
                         Task { await StoreKitService.shared.refreshEntitlements() }

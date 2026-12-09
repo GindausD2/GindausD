@@ -39,6 +39,7 @@ final class AuthService: ObservableObject {
                 let ids = StorageService.shared.loadReminders().map(\.id) + [BriefingService.notificationID]
                 UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+                if oldValue != nil { IslandVoiceTurn.shared.cancel() }
                 VoiceService.shared.stopRecording(); VoiceService.shared.stopSpeaking()
                 VoiceService.shared.clearRecentCloudSpeech()
                 ReminderApprovalService.shared.cancel()
@@ -144,6 +145,7 @@ final class AuthService: ObservableObject {
     func markDemoExpired() {
         guard currentUser?.isDemo == true else { return }
         serverExpiredDemo = true
+        IslandVoiceTurn.shared.cancel()
         VoiceService.shared.stopRecording(); VoiceService.shared.stopSpeaking()
         VoiceService.shared.clearRecentCloudSpeech()
         LiveActivityService.shared.stopPersistentSession()

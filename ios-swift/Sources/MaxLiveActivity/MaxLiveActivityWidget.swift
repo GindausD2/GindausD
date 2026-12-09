@@ -88,7 +88,15 @@ private struct IslandHeader: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            IslandOrb(size: 28).accessibilityHidden(true)
+            if state.camera == nil {
+                Button(intent: ActivateMaxIntent()) {
+                    IslandOrb(size: 30).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(state.phase == .idle ? "Ask Max" : "Max voice control")
+            } else {
+                IslandOrb(size: 28).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text("Max").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 HStack(spacing: 4) {
@@ -98,7 +106,7 @@ private struct IslandHeader: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -127,14 +135,8 @@ private struct IslandDetails: View {
                     .lineLimit(2)
                     .privacySensitive()
             }
-            if state.phase == .idle && state.camera == nil {
-                HStack(spacing: 14) {
-                    Link(destination: URL(string: "maxapp://listen")!) { Label("Talk", systemImage: "mic") }
-                    Link(destination: URL(string: "maxapp://briefing")!) { Label("Briefing", systemImage: "sun.horizon") }
-                    Link(destination: URL(string: "maxapp://quick")!) { Label("Plan", systemImage: "clock") }
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(glacier)
+            if state.phase == .idle && state.camera == nil && state.snippet.isEmpty && state.toolCard == nil && state.emailAlert == nil {
+                Text("Tap the orb to ask Max").font(.caption).foregroundStyle(glacier)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

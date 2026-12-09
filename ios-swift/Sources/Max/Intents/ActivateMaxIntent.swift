@@ -1,42 +1,18 @@
 import Foundation
 import AppIntents
 
-// MARK: - ActivateMaxIntent
-//
-// Assigned to the iPhone Action Button via:
-//   Settings → Action Button → Shortcut → "Activate Max"
-//
-// Pressing the Action Button starts (or resumes) the Max Dynamic Island
-// session and switches it to the listening phase so Max is ready to hear.
+import ActivityKit
 
-struct ActivateMaxIntent: AppIntent {
-    static var title: LocalizedStringResource = "Activate Max"
-    static var description = IntentDescription(
-        "Opens Max for voice input after login or demo access, with microphone permission.",
-        categoryName: "Max AI"
-    )
-    static var openAppWhenRun: Bool = true
-
-    func perform() async throws -> some IntentResult {
-        await MainActor.run {
-            MaxShortcutRequest.enqueue(.voice)
-        }
-        return .result()
-    }
-}
-
-/// Opens Max first, allowing its access gate to finish before Home starts the activity.
-/// It deliberately does not open the microphone or promise background listening.
-struct StartMaxIslandIntent: AppIntent {
+/// Standby is silent. Only an explicit voice invocation may start the microphone.
+struct StartMaxIslandIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "Start Max Island"
-    static var description = IntentDescription(
-        "Opens Max and shows its Live Activity controls on supported iPhones, or on the Lock Screen.",
-        categoryName: "Max AI"
-    )
-    static var openAppWhenRun: Bool = true
+    static var description = IntentDescription("Show Max’s orb without opening the app.")
+    static let openAppWhenRun = false
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
-    func perform() async throws -> some IntentResult {
-        await MainActor.run { MaxShortcutRequest.enqueue(.island) }
+    @MainActor func perform() async throws -> some IntentResult {
+        _ = try await IslandVoiceTurn.authorizedScope()
+        try IslandVoiceTurn.requireActivity()
         return .result()
     }
 }

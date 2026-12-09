@@ -19,7 +19,7 @@ struct IslandOverviewView: View {
                         VStack(spacing: 12) {
                             Text("A little closer to your day.").font(.title2.weight(.semibold))
                                 .multilineTextAlignment(.center)
-                            Text("Start Max from Shortcuts, then keep its voice and daily briefing controls within reach.")
+                            Text("Ask a quick question without leaving the app you’re using.")
                                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                         VStack(spacing: 14) {
@@ -38,11 +38,8 @@ struct IslandOverviewView: View {
                         }
                         shortcutSetup
                         VStack(spacing: 0) {
-                            islandRow("Talk", icon: "mic", detail: "Return to Max for a voice conversation.")
-                            Divider().padding(.leading, 54)
-                            islandRow("Briefing", icon: "sun.horizon", detail: "Open your morning summary.")
-                            Divider().padding(.leading, 54)
-                            islandRow("Plan", icon: "calendar", detail: "Start planning your day with Max.")
+                            islandRow("Ask Max", icon: "mic", detail: "Hold the island to expand it, then tap the blue orb and speak when it says Listening.")
+
                         }.glassCard(cornerRadius: 28)
                         VStack(spacing: 14) {
                             Label(activitiesEnabled ? "Live Activities are available" : "Live Activities are turned off", systemImage: activitiesEnabled ? "checkmark.circle" : "info.circle")
@@ -50,7 +47,7 @@ struct IslandOverviewView: View {
                             Button("iPhone settings") {
                                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                             }.buttonStyle(GlassPillButtonStyle())
-                            Text("A Live Activity is temporary; iOS controls when it ends. Run the shortcut again to start a new session. iPhones without Dynamic Island use the Lock Screen. Talking opens Max and needs microphone permission.")
+                            Text("A Live Activity is temporary; iOS controls when it ends. Run the shortcut again to start a new session. iPhones without Dynamic Island use the Lock Screen. A single tap on the compact island opens Max.")
                                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                     }.padding(.horizontal, 22).padding(.vertical, 24)
@@ -65,12 +62,12 @@ struct IslandOverviewView: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Connect with Shortcuts").font(.headline)
             setupStep("1", title: "Open Max's shortcuts", detail: "Tap the button below to find Max in the Shortcuts app.")
-            setupStep("2", title: "Run Start Max Island", detail: "Max opens. Finish login or your demo if asked, and allow Live Activities in iPhone settings.")
-            setupStep("3", title: "Keep Max within reach", detail: "Return to your Home Screen. Touch and hold Max in Dynamic Island, then tap Talk, Briefing or Plan. On other iPhones, use the Lock Screen card.")
+            setupStep("2", title: "Run Start Max Island", detail: "First talk to Max once in the app to allow microphone and speech access. Enable Live Activities and review AI privacy. Then run Start Max Island to show the orb.")
+            setupStep("3", title: "Keep Max within reach", detail: "Leave Max. Hold the island and tap its orb, or tap the orb on the Lock Screen card. Unlock if asked. Max shows one answer and reads it when voice is on.")
             ShortcutsLink()
                 .shortcutsLinkStyle(.automaticOutline)
                 .frame(maxWidth: .infinity)
-            Text("For direct voice input, choose Activate Max. You can also assign either shortcut to an Action Button on supported iPhones.")
+            Text("For the Action Button, choose Settings → Action Button → Shortcut → Activate Max. Press and hold to ask one question; press again to cancel.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(20)

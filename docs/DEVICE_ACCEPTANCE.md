@@ -1,5 +1,7 @@
 # Max physical-device execution checklist
 
+**Newer Island voice branch:** use [Island voice device checks](ISLAND_VOICE.md) for shortcut and orb behavior; the foreground-only expectations below are historical.
+
 Baseline reviewed: [PR #3](https://github.com/GindausD2/GindausD/pull/3), open and draft, head `f1bb198d9e751e03e9c99fd602cfb535d6ea6fee`. [Run 40702378486](https://github.com/GindausD2/GindausD/actions/runs/40702378486) completed successfully for that head. Its job steps confirm simulator app/extensions, unsigned iPhone SDK build, packaged-app checks, native simulator regression tests, web type checking, backend tests, Deno checks/transport fixtures and disposable PostgreSQL quota tests. None proves signed delivery or physical-device behavior.
 
 All rows below are **NOT RUN**. Record PASS, FAIL or BLOCKED separately for each device/build and scenario. A missing prerequisite is BLOCKED, never PASS. Keep screenshots/recordings and redacted request status evidence with each result. No device support or TestFlight delivery has been verified by this review.
