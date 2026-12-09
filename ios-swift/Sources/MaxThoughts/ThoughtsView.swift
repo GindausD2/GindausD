@@ -26,6 +26,10 @@ struct ThoughtsView: View {
     @State private var recordingTask: Task<Void, Never>?
     @State private var finishTask: Task<Void, Never>?
     @State private var draftScope: String?
+    @State private var draftID = UUID()
+    @State private var draftDate = Date()
+    @State private var recoveryNotice: String?
+    @State private var confirmingDiscard = false
 
     init(store: ThoughtStore, scope: String?, canSync: Bool = true,
          prepareRecording: @escaping () -> Void = {}, captureRequested: Binding<Bool> = .constant(false)) {
@@ -118,6 +122,7 @@ struct ThoughtsView: View {
             if phase == .background {
                 recordingTask?.cancel()
                 if capture.recording { finishRecording() }
+                else if showingEditor { checkpoint() }
                 capture.stopPlayback()
             }
             if phase == .active, canSync && store.syncEnabled { Task { await store.sync() } }
@@ -131,7 +136,7 @@ struct ThoughtsView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("New thought").font(.headline)
                     TextField("Title", text: $title)
-                    if let error = capture.error ?? message { Text(error).font(.caption) }
+                    if let error = message ?? capture.error ?? recoveryNotice { Text(error).font(.caption) }
                     if draftAudio != nil && !capture.recording {
                         Label("Recording ready to save", systemImage: "checkmark.circle")
                             .font(.caption)
@@ -169,22 +174,35 @@ struct ThoughtsView: View {
                         .disabled(capture.starting)
                     }
                     #if !os(watchOS)
-                    if !capture.recording && (draftAudio != nil || !draftTranscript.isEmpty) {
-                        Text("Transcript").font(.headline)
+                    if !capture.recording {
+                        Text(draftAudio == nil ? "Thought" : "Transcript").font(.headline)
                         TextEditor(text: $draftTranscript).frame(minHeight: 90)
                             .accessibilityLabel("Edit transcript")
-                        transcriptActions(draftTranscript)
+                        if !draftTranscript.isEmpty { transcriptActions(draftTranscript) }
                     }
                     #endif
                     Button("Save thought", action: save)
                         .disabled(scope == nil || capture.starting || capture.recording ||
                                   (draftAudio == nil && draftTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                                    title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                    Button("Cancel", role: .cancel) { showingEditor = false }
+                    Button("Close") {
+                        if checkpoint() { showingEditor = false }
+                    }.disabled(capture.recording || capture.finishing || capture.starting)
+                    Button("Discard draft…", role: .destructive) { confirmingDiscard = true }
+                        .disabled(capture.finishing || capture.starting)
                 }
                 .padding()
             }
-            .interactiveDismissDisabled(capture.recording || capture.finishing)
+            .interactiveDismissDisabled()
+            .confirmationDialog("Discard this thought?", isPresented: $confirmingDiscard) {
+                Button("Discard", role: .destructive) {
+                    guard let draftScope, draftScope == scope else { return }
+                    do {
+                        try store.clearRecoveryDraft(expectedScope: draftScope)
+                        showingEditor = false
+                    } catch { message = "Max couldn’t discard the recovery draft." }
+                }
+            }
         }
         .sheet(item: $alertEditor) { editor in
             if let scope {
@@ -203,6 +221,7 @@ struct ThoughtsView: View {
             if audio != nil || !capture.transcript.isEmpty {
                 draftAudio = audio
                 draftTranscript = capture.transcript
+                checkpoint()
             }
         }
     }
@@ -221,11 +240,39 @@ struct ThoughtsView: View {
     private func openEditor() {
         guard let scope, !showingEditor else { return }
         draftScope = scope
-        title = ""
         message = nil
-        draftAudio = nil
-        draftTranscript = ""
-        showingEditor = true
+        recoveryNotice = nil
+        do {
+            let draft = try store.recoveryDraft(expectedScope: scope)
+            title = draft?.title ?? ""
+            draftAudio = draft?.audio
+            draftTranscript = draft?.transcript ?? ""
+            draftID = draft?.id ?? UUID()
+            draftDate = draft?.createdAt ?? .now
+            if draft != nil { recoveryNotice = "Recovered an unsaved thought from this device." }
+            showingEditor = true
+        } catch { message = "Max couldn’t read your draft. Try reopening Thoughts." }
+    }
+
+    private var currentDraft: MaxThought? {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = draftTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty || !text.isEmpty || draftAudio != nil else { return nil }
+        return MaxThought(id: draftID, title: name, createdAt: draftDate, source: Self.device,
+                          audio: draftAudio, transcript: text.isEmpty ? nil : text)
+    }
+
+    @discardableResult
+    private func checkpoint() -> Bool {
+        guard let draftScope, draftScope == scope else { return false }
+        guard let draft = currentDraft else { return true }
+        do {
+            try store.checkpoint(draft, expectedScope: draftScope)
+            return true
+        } catch {
+            message = "Max couldn’t keep a recovery copy. Keep this editor open and try Save again."
+            return false
+        }
     }
 
     private func discardCapture() {
@@ -245,13 +292,14 @@ struct ThoughtsView: View {
             message = "Your account changed. Open a new thought to continue."
             return
         }
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let transcript = draftTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-        let headline = name.isEmpty ? (transcript.components(separatedBy: .newlines).first ?? "") : name
-        let thought = MaxThought(title: headline.isEmpty ? "Voice thought" : String(headline.prefix(160)),
-                                 source: Self.device, audio: draftAudio, transcript: transcript.isEmpty ? nil : transcript)
+        guard var thought = currentDraft else { return }
+        let firstLine = thought.transcript?.components(separatedBy: .newlines).first ?? ""
+        let headline = thought.title.isEmpty ? firstLine : thought.title
+        thought.title = headline.isEmpty ? "Voice thought" : String(headline.prefix(160))
         do {
             try store.save(thought, expectedScope: draftScope)
+            // The stable ID also prevents reopening this draft if cleanup is interrupted.
+            try? store.clearRecoveryDraft(expectedScope: draftScope)
             selectedID = thought.id
             message = nil
             showingEditor = false

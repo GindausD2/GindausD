@@ -42,6 +42,8 @@ struct MaxApp: App {
                     switch url.host {
                     case "listen":
                         MaxShortcutRequest.enqueue(.voice)
+                    case "thought":
+                        MaxShortcutRequest.enqueue(.saveThought)
                     case "camera":
                         MaxShortcutRequest.enqueue(.camera)
                     case "briefing":

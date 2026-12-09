@@ -53,7 +53,7 @@ final class ThoughtStore: ObservableObject {
     func removeLocal(scope: String) throws {
         try cancelAlerts(scope: scope)
         if self.scope == scope { open(scope: nil) }
-        for ext in ["json", "icloud", "sync", "alerts"] {
+        for ext in ["json", "icloud", "sync", "alerts", "draft"] {
             let url = directory.appendingPathComponent(scope).appendingPathExtension(ext)
             if FileManager.default.fileExists(atPath: url.path) {
                 try FileManager.default.removeItem(at: url)
@@ -83,10 +83,43 @@ final class ThoughtStore: ObservableObject {
         if local.isEmpty && FileManager.default.fileExists(atPath: file.path) {
             local = try JSONDecoder().decode([MaxThought].self, from: Data(contentsOf: file))
         }
-        let updated = [thought] + local
+        let updated = [thought] + local.filter { $0.id != thought.id }
         try write(updated, to: file)
         local = updated
         publish()
+    }
+
+    func localThoughts(expectedScope: String) -> [MaxThought] {
+        scope == expectedScope ? local : []
+    }
+
+    func recoveryDraft(expectedScope: String) throws -> MaxThought? {
+        let url = try recoveryURL(expectedScope: expectedScope)
+        do {
+            let draft = try JSONDecoder().decode(MaxThought.self, from: Data(contentsOf: url))
+            return local.contains { $0.id == draft.id } ? nil : draft
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+    }
+
+    func checkpoint(_ draft: MaxThought, expectedScope: String) throws {
+        let url = try recoveryURL(expectedScope: expectedScope)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        #if os(iOS)
+        try JSONEncoder().encode(draft).write(to: url, options: [.atomic, .completeFileProtection])
+        #else
+        try JSONEncoder().encode(draft).write(to: url, options: .atomic)
+        #endif
+    }
+
+    func clearRecoveryDraft(expectedScope: String) throws {
+        let url = try recoveryURL(expectedScope: expectedScope)
+        do { try FileManager.default.removeItem(at: url) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
+    }
+
+    private func recoveryURL(expectedScope: String) throws -> URL {
+        guard scope == expectedScope, let file else { throw CocoaError(.fileWriteNoPermission) }
+        return file.deletingPathExtension().appendingPathExtension("draft")
     }
 
     func alert(for thoughtID: UUID, kind: ThoughtAlertKind, now: Date = .now) -> ScheduledThoughtAlert? {

@@ -168,6 +168,9 @@ final class CommitmentStore {
         values.remove(at: index)
         try write(values, scope: scope)
         cancel([entry.notificationID])
+        _ = StorageService.shared.updateConnectedMemory(scope: scope) {
+            $0.removeReferences(to: "commitment:" + entry.id.uuidString)
+        }
     }
 
     func removeReminder(_ entry: Commitment, scope: String) throws {

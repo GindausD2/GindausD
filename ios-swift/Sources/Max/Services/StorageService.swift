@@ -37,6 +37,23 @@ final class StorageService {
         if accountScope == "demo" { UserDefaults.standard.removeObject(forKey: key) }
     }
 
+    func connectedMemoryState(scope: String) -> ConnectedMemoryState? {
+        guard accountScope == scope, scope != "signed-out" else { return nil }
+        guard let data = UserDefaults.standard.data(forKey: scoped("max:connectedMemory")) else {
+            return ConnectedMemoryState()
+        }
+        return try? decoder.decode(ConnectedMemoryState.self, from: data)
+    }
+
+    func updateConnectedMemory(scope: String, _ edit: (inout ConnectedMemoryState) -> Void) -> Bool {
+        guard var state = connectedMemoryState(scope: scope) else { return false }
+        edit(&state)
+        guard let data = try? encoder.encode(state) else { return false }
+        let key = scoped("max:connectedMemory")
+        UserDefaults.standard.set(data, forKey: key)
+        return UserDefaults.standard.data(forKey: key) == data
+    }
+
     // MARK: - Messages
     var usesSavedMemory: Bool { loadSettings().memoryEnabled ?? true }
 
@@ -67,7 +84,9 @@ final class StorageService {
         guard values.contains(where: { $0.id == id }) else { return false }
         values.removeAll { $0.id == id }
         guard let data = try? encoder.encode(values) else { return false }
-        UserDefaults.standard.set(data, forKey: scoped("max:lifeEvents")); return true
+        UserDefaults.standard.set(data, forKey: scoped("max:lifeEvents"))
+        _ = updateConnectedMemory(scope: accountScope) { $0.removeReferences(to: "event:" + id) }
+        return true
     }
 
     func setMemoryEnabled(_ enabled: Bool, accountScope expected: String) {
@@ -223,7 +242,9 @@ final class StorageService {
         var notes = loadNotes()
         guard notes.contains(where: { $0.id == id }) else { return false }
         notes.removeAll { $0.id == id }
-        return saveNotes(notes)
+        guard saveNotes(notes) else { return false }
+        _ = updateConnectedMemory(scope: accountScope) { $0.removeReferences(to: "note:" + id) }
+        return true
     }
 
     @discardableResult
@@ -384,7 +405,9 @@ final class StorageService {
         ledger.facts.remove(at: index)
         ledger.transcriptCutoff = Date()
         ledger.generation = UUID()
-        return writeFacts(ledger)
+        guard writeFacts(ledger) else { return false }
+        _ = updateConnectedMemory(scope: accountScope) { $0.removeReferences(to: "fact:" + id) }
+        return true
     }
 
     func forgetFact(key: String, accountScope expectedScope: String) -> Bool {
@@ -599,6 +622,7 @@ final class StorageService {
 
     func clearAll() {
         removeData(for: "max:lifeEvents")
+        removeData(for: "max:connectedMemory")
         removeData(for: "max:priorities")
         removeData(for: "max:vocabulary")
         clearMessages()

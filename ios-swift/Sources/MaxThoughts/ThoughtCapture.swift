@@ -35,11 +35,7 @@ final class ThoughtCapture: ObservableObject {
             previewSubscription = voice.transcriptUpdates.sink { [weak self] in self?.transcript = $0 }
             error = voice.transcriptionNotice
             recording = true
-            limit = Task {
-                do { try await Task.sleep(for: .seconds(60)) }
-                catch { return }
-                onLimit()
-            }
+
         } catch is CancellationError {
             return
         } catch {
@@ -89,6 +85,7 @@ final class ThoughtCapture: ObservableObject {
             return nil
         }
         transcript = finalized.transcript
+        if let notice = voice.transcriptionNotice { error = notice }
         guard let wave = finalized.audio else {
             error = "No audio could be recovered. You can still save the transcript."
             return nil

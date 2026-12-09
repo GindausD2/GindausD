@@ -293,6 +293,9 @@ struct HomeView: View {
             .sheet(isPresented: $showProjectResume) {
                 ProjectResumeView(account: StorageService.shared.accountScope)
             }
+            .sheet(item: $viewModel.connectedRequest) { request in
+                ConnectedMemoryView(request: request)
+            }
             .sheet(item: $viewModel.commitmentReview) { review in
                 CommitmentEditor(review: review) { viewModel.didSaveCommitment(scope: review.scope) }
             }
@@ -457,6 +460,16 @@ struct HomeView: View {
                                     TranscriptBubble(message: msg, isStreaming: msg.isStreaming)
                                     if let credit = msg.weatherCredit { WeatherCreditLink(credit: credit).padding(.horizontal, 20) }
                                     meetingLinks(for: msg)
+                                    if viewModel.relatedOffer?.messageID == msg.id {
+                                        HStack {
+                                            Button("Review related memory", systemImage: "point.3.connected.trianglepath.dotted") {
+                                                viewModel.openRelatedMemory()
+                                            }
+                                            Button("Dismiss", role: .cancel) { viewModel.dismissRelatedMemory() }
+                                        }
+                                        .font(.caption)
+                                        .padding(.horizontal, 20)
+                                    }
                                     ForEach(msg.memoryReferences ?? [], id: \.self) { id in
                                         if let fact = StorageService.shared.recallFacts().first(where: { $0.id == id }) {
                                             Button {
@@ -973,6 +986,14 @@ final class HomeViewModel: ObservableObject {
     }
     @Published var thoughtDraft: ThoughtDraft?
     @Published var commitmentReview: CommitmentReview?
+    @Published var connectedRequest: ConnectedMemoryRequest?
+    struct RelatedOffer {
+        let scope: String
+        let sourceID: String
+        let messageID: String
+    }
+    @Published private(set) var relatedOffer: RelatedOffer?
+    private var lastMemoryOffer: Date?
     private var capturingThought = false
 
     private let storage = StorageService.shared
@@ -1043,6 +1064,9 @@ final class HomeViewModel: ObservableObject {
 
     func loadMessages() {
         if loadedScope != storage.accountScope {
+            connectedRequest = nil
+            relatedOffer = nil
+            lastMemoryOffer = nil
             inputText = ""
             prefersTextReplyForDraft = false
             currentConversationId = UUID().uuidString
@@ -1461,7 +1485,8 @@ final class HomeViewModel: ObservableObject {
     }
 
     private func isLocalRequest(_ text: String) -> Bool {
-        CommitmentCommand.draft(text) != nil || LocalWeatherRequest.recognizes(text)
+        ConnectedMemoryEngine.isRequest(text) || savedThoughtText(text) != nil
+            || CommitmentCommand.draft(text) != nil || LocalWeatherRequest.recognizes(text)
             || storage.projectResumeAnswer(messages: messages + [Message(role: "user", content: text)]) != nil
             || storage.answerKnownFact(text) != nil
     }
@@ -1474,8 +1499,71 @@ final class HomeViewModel: ObservableObject {
         archiveCurrentConversation()
     }
 
+    private func savedThoughtText(_ input: String) -> String? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefixes = ["save this thought:", "save a thought:", "save this thought that ", "save a thought that "]
+        let candidate = text.replacingOccurrences(of: #"^(?:hey\s+)?max[,!:]?\s+"#, with: "",
+                                                 options: [.regularExpression, .caseInsensitive])
+        guard let prefix = prefixes.first(where: { candidate.lowercased().hasPrefix($0) }) else { return nil }
+        let value = candidate.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty || value.count > 8_000 ? nil : value
+    }
+
+    func openRelatedMemory() {
+        guard let offer = relatedOffer, offer.scope == storage.accountScope, storage.usesSavedMemory,
+              storage.connectedMemoryState(scope: offer.scope)?.suggestionsEnabled == true,
+              ConnectedMemoryIndex.records(scope: offer.scope).contains(where: { $0.id == offer.sourceID }) else {
+            relatedOffer = nil
+            return
+        }
+        relatedOffer = nil
+        connectedRequest = ConnectedMemoryRequest(scope: offer.scope, sourceID: offer.sourceID)
+    }
+
+    func dismissRelatedMemory() {
+        if let offer = relatedOffer {
+            _ = storage.updateConnectedMemory(scope: offer.scope) { $0.dismissed.insert(offer.sourceID) }
+        }
+        relatedOffer = nil
+    }
+
+    private func prepareRelatedMemory(for question: String, messageID: String) {
+        let scope = storage.accountScope
+        guard storage.usesSavedMemory, question.contains("?"),
+              let state = storage.connectedMemoryState(scope: scope), state.suggestionsEnabled,
+              lastMemoryOffer.map({ Date().timeIntervalSince($0) >= 900 }) ?? true else { return }
+        let records = ConnectedMemoryIndex.records(scope: scope)
+        guard let hit = ConnectedMemoryEngine.search(question, sources: records, state: state, proactive: true).first else { return }
+        relatedOffer = RelatedOffer(scope: scope, sourceID: hit.id, messageID: messageID)
+        lastMemoryOffer = .now
+    }
+
     private func respondToLocalRequest(_ text: String, allowSpeech: Bool) -> Bool {
         guard let index = messages.indices.last, messages[index].role == "user" else { return false }
+        let scope = storage.accountScope
+        if let thought = savedThoughtText(text) {
+            let answer: String
+            do {
+                try ThoughtStore.shared.save(MaxThought(title: String(thought.prefix(100)), source: "Max chat", transcript: thought),
+                                             expectedScope: scope.lowercased())
+                answer = "Saved to Thoughts on this device."
+            } catch {
+                answer = "Max couldn’t save this thought. Your words are still in this chat. Try again."
+            }
+            appendPrivateMemoryReply(Message(role: "assistant", content: answer), userIndex: index)
+            if allowSpeech && storage.loadSettings().voiceEnabled { playSpeech(answer) }
+            return true
+        }
+        if ConnectedMemoryEngine.isRequest(text) {
+            if storage.usesSavedMemory {
+                connectedRequest = ConnectedMemoryRequest(scope: scope, subject: ConnectedMemoryEngine.subject(text),
+                                                          followUpsOnly: text.lowercased().contains("forgotten to follow up"))
+                appendPrivateMemoryReply(Message(role: "assistant", content: "Open Connected Memory to review the saved sources."), userIndex: index)
+            } else {
+                appendPrivateMemoryReply(Message(role: "assistant", content: "Saved Memory is off. Turn it on to review connections."), userIndex: index)
+            }
+            return true
+        }
         if let draft = CommitmentCommand.draft(text) {
             messages[index].isPrivateRecall = true
             storage.saveMessages(messages)
@@ -1515,6 +1603,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     private func streamResponse(userText: String, imageData: Data? = nil, allowSpeech: Bool = true) {
+        relatedOffer = nil
         if imageData == nil, respondToLocalRequest(userText, allowSpeech: allowSpeech)
             || respondToFollowUps(userText) || respondToPeopleRecall(userText) { return }
         let settings = storage.loadSettings()
@@ -1573,6 +1662,7 @@ final class HomeViewModel: ObservableObject {
                 self.storage.saveMessages(self.messages)
                 self.archiveCurrentConversation()
                 self.pushToWidget(fullText)
+                if imageData == nil { self.prepareRelatedMemory(for: userText, messageID: streamId) }
                 if allowSpeech && settings.voiceEnabled && !fullText.isEmpty {
                     self.playSpeech(fullText, continueListening: true)
                 } else {
