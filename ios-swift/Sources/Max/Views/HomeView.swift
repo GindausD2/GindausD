@@ -1551,6 +1551,7 @@ final class HomeViewModel: ObservableObject {
                 answer = "Max couldn’t save this thought. Your words are still in this chat. Try again."
             }
             appendPrivateMemoryReply(Message(role: "assistant", content: answer), userIndex: index)
+            if allowSpeech && storage.loadSettings().voiceEnabled { playSpeech(answer) }
             return true
         }
         if ConnectedMemoryEngine.isRequest(text) {

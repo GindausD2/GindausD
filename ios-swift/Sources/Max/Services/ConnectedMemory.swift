@@ -84,8 +84,12 @@ enum ConnectedMemoryEngine {
         let query = String(query.prefix(400)).trimmingCharacters(in: .whitespacesAndNewlines)
         let words = tokens(query)
         guard !words.isEmpty else { return [] }
-        let candidates = state.sources(sources, project: project).filter { !proactive || !state.dismissed.contains($0.id) }
-            .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+        let archived = Set(state.projects.filter(\.archived).map(\.id))
+        let candidates = state.sources(sources, project: project).filter { entry in
+            guard proactive else { return true }
+            return !state.dismissed.contains(entry.id)
+                && !(state.links[entry.id].map { archived.contains($0) } ?? false)
+        }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
         // Bound expensive comparisons while sampling across the whole date range.
         let strideBy = max(1, (candidates.count + 23) / 24)
         var matches: [Match] = []
