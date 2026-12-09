@@ -202,7 +202,7 @@ struct HomeView: View {
                 viewModel.loadMessages()
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background && !playback.ownsThoughtRecording { viewModel.endConversation() }
+                if phase == .background && !IslandVoiceTurn.shared.isRunning && !playback.ownsThoughtRecording { viewModel.endConversation() }
                 if phase == .active { handlePendingShortcut() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .maxQuickReply)) { notification in

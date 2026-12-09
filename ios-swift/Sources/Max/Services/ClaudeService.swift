@@ -364,6 +364,19 @@ final class ClaudeService {
         }
     }
 
+    /// One question only. No history, tool execution or sheets while another app is visible.
+    func islandAnswer(_ question: String, scope: String) async throws -> String {
+        let session = try await AuthService.shared.managedSession()
+        guard session.userID == scope else { throw ClaudeError.signInRequired }
+        var answer = ""
+        try await streamMessageInternal(sessionToken: session.token, accountScope: scope,
+            messages: [Message(role: "user", content: question)], conversationHistory: [],
+            round: 0, island: true) { chunk in
+                if case .text(let delta) = chunk { answer += delta }
+            }
+        return ReplyText.display(answer)
+    }
+
     // Internal recursive method for tool-use agentic loop
     private func streamMessageInternal(
         sessionToken: String,
@@ -372,6 +385,7 @@ final class ClaudeService {
         imageData: Data? = nil,
         conversationHistory: [ClaudeRequestMessage],
         round: Int,
+        island: Bool = false,
         onChunk: @escaping @MainActor @Sendable (StreamChunk) -> Void
     ) async throws {
 
@@ -381,9 +395,9 @@ final class ClaudeService {
         // Build messages array for API
         let store = StorageService.shared
         let memoryGeneration = store.memoryGeneration
-        let filtered = store.chatContext(messages)
+        let filtered = island ? messages : store.chatContext(messages)
         let latestText = messages.last(where: { $0.role == "user" })?.content ?? ""
-        let reviewingMemory = round == 0 && ["remember that", "remember my", "remember this", "save this to memory", "update my memory"]
+        let reviewingMemory = !island && round == 0 && ["remember that", "remember my", "remember this", "save this to memory", "update my memory"]
             .contains { MemoryIdentity.mentions($0, in: latestText) }
         let deliverChunk: @MainActor @Sendable (StreamChunk) -> Void = { chunk in
             if reviewingMemory, case .text = chunk { return }
@@ -415,9 +429,9 @@ final class ClaudeService {
             model: modelID,
             maxTokens: maxTokens,
             stream: true,
-            context: remembered,
+            context: island ? "Give a short spoken answer. You cannot access personal data or take actions here; direct the user to Max when needed." : remembered,
             messages: apiMessages,
-            tools: toolDefinitions
+            tools: island ? [] : toolDefinitions
         )
 
         guard let base = URL(string: kMaxAPIBaseURL), base.scheme == "https", base.host != nil else { throw ClaudeError.noAPIKey }
@@ -522,6 +536,7 @@ final class ClaudeService {
         // A broken connection must never confirm a partial reply or execute partial tools.
         guard receivedStop else { throw ClaudeError.invalidResponse }
         // Handle any pending tool calls
+        if island && (stopReason == "tool_use" || !pendingToolCalls.isEmpty) { throw ClaudeError.invalidResponse }
         if stopReason == "tool_use" && !pendingToolCalls.isEmpty {
             onChunk(.resetReply)
             try await executeToolsAndContinue(

@@ -73,6 +73,18 @@ final class LiveActivityService {
         }
     }
 
+    var hasActiveIsland: Bool {
+        currentActivity?.activityState == .active || currentActivity?.activityState == .stale
+    }
+
+    /// Replace an unrelated standby card and await delivery before the intent can suspend.
+    func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "") async {
+        cardExpiryTask?.cancel()
+        if let cameraSession { clearCamera(session: cameraSession) }
+        push(.init(phase: phase, snippet: String(text.prefix(160))))
+        await updateTask?.value
+    }
+
     // MARK: - Conversation start
 
     /// Transition from standby idle → listening when a conversation begins.

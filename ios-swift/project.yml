@@ -46,6 +46,7 @@ targets:
     sources:
       - Sources/MaxLiveActivity
       - Sources/Max/LiveActivity/MaxActivityAttributes.swift
+      - Sources/Max/LiveActivity/IslandVoiceIntent.swift
       - Sources/Max/Components/MaxLogoView.swift
       - Sources/SharedBrand
     info:
@@ -57,6 +58,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAX_ACTIVITY_EXTENSION"
         PRODUCT_BUNDLE_IDENTIFIER: com.gindausd.max.liveactivity
         CODE_SIGN_ENTITLEMENTS: Configuration/Widget.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES

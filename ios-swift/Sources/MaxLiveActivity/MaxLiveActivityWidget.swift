@@ -41,7 +41,7 @@ struct MaxLiveActivityWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    IslandHeader(state: context.state)
+                    IslandHeader(state: context.state, expanded: true)
                         .dynamicIsland(verticalPlacement: .belowIfTooWide)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -83,12 +83,86 @@ private struct IslandOrb: View {
     }
 }
 
+/// A single light ribbon changes contour when the activity changes phase.
+private struct ExpandedIslandOrb: View {
+    let phase: MaxAttr.ContentState.Phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var lift: CGFloat {
+        switch phase {
+        case .idle: return 0.12
+        case .listening: return 0.43
+        case .thinking: return -0.20
+        case .speaking: return 0.62
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Circle().fill(RadialGradient(colors: [
+                Color(red: 0.84, green: 0.97, blue: 1),
+                Color(red: 0.27, green: 0.72, blue: 0.96),
+                Color(red: 0.06, green: 0.35, blue: 0.62),
+                Color(red: 0.04, green: 0.13, blue: 0.23)
+            ], center: UnitPoint(x: 0.28, y: 0.18), startRadius: 0, endRadius: 39))
+            OrbRibbon(lift: lift)
+                .stroke(.white.opacity(0.24), lineWidth: 5)
+                .blur(radius: 2)
+            OrbRibbon(lift: lift)
+                .stroke(LinearGradient(colors: [.white.opacity(0.12), .white, glacier.opacity(0.28)],
+                                       startPoint: .leading, endPoint: .trailing), lineWidth: 1.35)
+        }
+        .frame(width: 36, height: 36)
+        .clipShape(Circle())
+        .overlay { Circle().strokeBorder(.white.opacity(0.42), lineWidth: 0.7) }
+        .padding(2)
+        .overlay { Circle().strokeBorder(glacier.opacity(0.30), lineWidth: 0.65) }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: phase)
+    }
+}
+
+private struct OrbRibbon: Shape {
+    var lift: CGFloat
+    var animatableData: CGFloat {
+        get { lift }
+        set { lift = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
+        }
+        var curve = Path()
+        curve.move(to: point(-0.05, 0.64))
+        curve.addCurve(to: point(0.52, 0.51),
+                       control1: point(0.20, 0.70 - lift), control2: point(0.32, 0.44 + lift))
+        curve.addCurve(to: point(1.05, 0.34),
+                       control1: point(0.72, 0.58 - lift), control2: point(0.84, 0.32 + lift))
+        return curve
+    }
+}
+
 private struct IslandHeader: View {
     let state: MaxAttr.ContentState
+    var expanded = false
 
     var body: some View {
         HStack(spacing: 9) {
-            IslandOrb(size: 28).accessibilityHidden(true)
+            if state.camera == nil {
+                Button(intent: ActivateMaxIntent()) {
+                    if expanded {
+                        ExpandedIslandOrb(phase: state.phase).frame(width: 44, height: 44).contentShape(Rectangle())
+                    } else {
+                        IslandOrb(size: 30).frame(width: 44, height: 44)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(state.phase == .idle ? "Ask Max" : "Max voice control")
+            } else if expanded {
+                ExpandedIslandOrb(phase: .idle).accessibilityHidden(true)
+            } else {
+                IslandOrb(size: 28).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text("Max").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 HStack(spacing: 4) {
@@ -98,7 +172,7 @@ private struct IslandHeader: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -127,14 +201,8 @@ private struct IslandDetails: View {
                     .lineLimit(2)
                     .privacySensitive()
             }
-            if state.phase == .idle && state.camera == nil {
-                HStack(spacing: 14) {
-                    Link(destination: URL(string: "maxapp://listen")!) { Label("Talk", systemImage: "mic") }
-                    Link(destination: URL(string: "maxapp://briefing")!) { Label("Briefing", systemImage: "sun.horizon") }
-                    Link(destination: URL(string: "maxapp://quick")!) { Label("Plan", systemImage: "clock") }
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(glacier)
+            if state.phase == .idle && state.camera == nil && state.snippet.isEmpty && state.toolCard == nil && state.emailAlert == nil {
+                Text("Tap the orb to ask Max").font(.caption).foregroundStyle(glacier)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
