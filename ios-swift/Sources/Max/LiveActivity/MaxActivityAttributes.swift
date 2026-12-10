@@ -19,6 +19,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
         public var phase: Phase
         /// Latest transcript snippet (truncated to ~60 chars for compact display)
         public var snippet: String
+        public var mascotMood: String? = nil
         /// Optional action card shown after a tool executes (Uber, flight, email, etc.)
         public var toolCard: ToolCard?
 
