@@ -49,7 +49,7 @@ struct MaxLiveActivityWidget: Widget {
                         .padding(.horizontal, 6)
                 }
             } compactLeading: {
-                IslandOrb(size: 18)
+                IslandOrb(size: 18, phase: context.state.phase)
             } compactTrailing: {
                 if context.state.camera != nil || context.state.phase != .idle || context.state.toolCard != nil || context.state.emailAlert != nil {
                     Image(systemName: context.state.statusSymbol)
@@ -58,7 +58,7 @@ struct MaxLiveActivityWidget: Widget {
                         .accessibilityLabel(Text(context.state.statusLabel))
                 }
             } minimal: {
-                IslandOrb(size: 17)
+                IslandOrb(size: 17, phase: context.state.phase)
                     .accessibilityLabel(Text("Max, " + context.state.statusLabel))
             }
             .keylineTint(glacier)
@@ -70,75 +70,52 @@ struct MaxLiveActivityWidget: Widget {
 
 private struct IslandOrb: View {
     let size: CGFloat
-
-    var body: some View {
-        Circle()
-            .fill(RadialGradient(colors: [.white, glacier, Color(red: 0.10, green: 0.29, blue: 0.41)],
-                                 center: .topLeading, startRadius: 0, endRadius: size))
-            .overlay(alignment: .bottomTrailing) {
-                Circle().fill(.white.opacity(0.12)).frame(width: size * 0.47, height: size * 0.47)
-            }
-            .overlay { Circle().strokeBorder(.white.opacity(0.38), lineWidth: 0.5) }
-            .frame(width: size, height: size)
-    }
-}
-
-/// A single light ribbon changes contour when the activity changes phase.
-private struct ExpandedIslandOrb: View {
-    let phase: MaxAttr.ContentState.Phase
+    var phase: MaxAttr.ContentState.Phase = .idle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var lift: CGFloat {
-        switch phase {
-        case .idle: return 0.12
-        case .listening: return 0.43
-        case .thinking: return -0.20
-        case .speaking: return 0.62
-        }
-    }
+    private var eyeHeight: CGFloat { phase == .listening ? 0.24 : 0.18 }
 
     var body: some View {
         ZStack {
             Circle().fill(RadialGradient(colors: [
-                Color(red: 0.84, green: 0.97, blue: 1),
-                Color(red: 0.27, green: 0.72, blue: 0.96),
-                Color(red: 0.06, green: 0.35, blue: 0.62),
-                Color(red: 0.04, green: 0.13, blue: 0.23)
-            ], center: UnitPoint(x: 0.28, y: 0.18), startRadius: 0, endRadius: 39))
-            OrbRibbon(lift: lift)
-                .stroke(.white.opacity(0.24), lineWidth: 5)
-                .blur(radius: 2)
-            OrbRibbon(lift: lift)
-                .stroke(LinearGradient(colors: [.white.opacity(0.12), .white, glacier.opacity(0.28)],
-                                       startPoint: .leading, endPoint: .trailing), lineWidth: 1.35)
+                Color(red: 0.87, green: 0.96, blue: 1),
+                Color(red: 0.35, green: 0.62, blue: 0.86),
+                Color(red: 0.08, green: 0.26, blue: 0.49)
+            ], center: .topLeading, startRadius: 0, endRadius: size))
+            Ellipse().fill(glacier.opacity(0.5))
+                .frame(width: size * 0.85, height: size * 0.36)
+                .offset(y: size * 0.34)
+                .blur(radius: size * 0.04)
+            Ellipse().fill(.white.opacity(0.7))
+                .frame(width: size * 0.39, height: size * 0.13)
+                .rotationEffect(.degrees(-30))
+                .offset(x: -size * 0.19, y: -size * 0.29)
+            HStack(spacing: size * 0.15) {
+                ForEach(0..<2) { _ in
+                    Capsule().fill(.white)
+                        .frame(width: size * 0.13, height: size * eyeHeight)
+                }
+            }
+            .offset(x: phase == .thinking ? size * 0.12 : 0,
+                    y: phase == .thinking ? -size * 0.13 : 0)
+            Circle().strokeBorder(.white.opacity(0.55), lineWidth: 0.6)
         }
-        .frame(width: 36, height: 36)
+        .frame(width: size, height: size)
         .clipShape(Circle())
-        .overlay { Circle().strokeBorder(.white.opacity(0.42), lineWidth: 0.7) }
-        .padding(2)
-        .overlay { Circle().strokeBorder(glacier.opacity(0.30), lineWidth: 0.65) }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: phase)
+        .rotationEffect(.degrees(phase == .thinking ? 9 : 0))
+        .scaleEffect(phase == .speaking ? 1.04 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: phase)
+        .accessibilityHidden(true)
     }
 }
 
-private struct OrbRibbon: Shape {
-    var lift: CGFloat
-    var animatableData: CGFloat {
-        get { lift }
-        set { lift = newValue }
-    }
+private struct ExpandedIslandOrb: View {
+    let phase: MaxAttr.ContentState.Phase
 
-    func path(in rect: CGRect) -> Path {
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
-        }
-        var curve = Path()
-        curve.move(to: point(-0.05, 0.64))
-        curve.addCurve(to: point(0.52, 0.51),
-                       control1: point(0.20, 0.70 - lift), control2: point(0.32, 0.44 + lift))
-        curve.addCurve(to: point(1.05, 0.34),
-                       control1: point(0.72, 0.58 - lift), control2: point(0.84, 0.32 + lift))
-        return curve
+    var body: some View {
+        IslandOrb(size: 36, phase: phase)
+            .padding(2)
+            .overlay { Circle().strokeBorder(glacier.opacity(0.30), lineWidth: 0.65) }
     }
 }
 
@@ -153,7 +130,7 @@ private struct IslandHeader: View {
                     if expanded {
                         ExpandedIslandOrb(phase: state.phase).frame(width: 44, height: 44).contentShape(Rectangle())
                     } else {
-                        IslandOrb(size: 30).frame(width: 44, height: 44)
+                        IslandOrb(size: 30, phase: state.phase).frame(width: 44, height: 44)
                     }
                 }
                 .buttonStyle(.plain)
@@ -202,7 +179,7 @@ private struct IslandDetails: View {
                     .privacySensitive()
             }
             if state.phase == .idle && state.camera == nil && state.snippet.isEmpty && state.toolCard == nil && state.emailAlert == nil {
-                Text("Tap the orb to ask Max").font(.caption).foregroundStyle(glacier)
+                Text("Tap Max to ask a question").font(.caption).foregroundStyle(glacier)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
