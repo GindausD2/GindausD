@@ -78,10 +78,12 @@ final class LiveActivityService {
     }
 
     /// Replace an unrelated standby card and await delivery before the intent can suspend.
-    func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "") async {
+    func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "", mood: String? = nil) async {
         cardExpiryTask?.cancel()
         if let cameraSession { clearCamera(session: cameraSession) }
-        push(.init(phase: phase, snippet: String(text.prefix(160))))
+        var state = MaxActivityAttributes.ContentState(phase: phase, snippet: String(text.prefix(160)))
+        state.mascotMood = phase == .speaking ? mood : nil
+        push(state)
         await updateTask?.value
     }
 
@@ -106,6 +108,7 @@ final class LiveActivityService {
         let clipped = String(snippet.suffix(80))
         var state = currentState
         state.phase = phase
+        if phase != .speaking { state.mascotMood = nil }
         state.snippet = clipped
         push(state)
     }
