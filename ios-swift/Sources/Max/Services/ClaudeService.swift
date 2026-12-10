@@ -7,6 +7,7 @@ enum StreamChunk: Sendable {
     case resetReply
     case replaceText(String)
     case memoryReferences([String])
+    case mascotMood(MascotMood)
     case done
     case error(String)
 }
@@ -27,11 +28,12 @@ private struct ClaudeRequest: Encodable {
     let context: String
     let messages: [ClaudeRequestMessage]
     let tools: [ToolDefinition]
+    let mascot: Bool
 
     enum CodingKeys: String, CodingKey {
         case model
         case maxTokens = "max_tokens"
-        case stream, context, messages, tools
+        case stream, context, messages, tools, mascot
     }
 }
 
@@ -431,7 +433,8 @@ final class ClaudeService {
             stream: true,
             context: island ? "Give a short spoken answer. You cannot access personal data or take actions here; direct the user to Max when needed." : remembered,
             messages: apiMessages,
-            tools: island ? [] : toolDefinitions
+            tools: island ? [] : toolDefinitions,
+            mascot: !island
         )
 
         guard let base = URL(string: kMaxAPIBaseURL), base.scheme == "https", base.host != nil else { throw ClaudeError.noAPIKey }
@@ -579,6 +582,10 @@ final class ClaudeService {
         let eventType = event.event ?? (json["type"] as? String ?? "")
 
         switch eventType {
+        case "mascot_mood":
+            if let raw = json["mood"] as? String, let mood = MascotMood(rawValue: raw) {
+                onChunk(.mascotMood(mood))
+            }
         case "content_block_start":
             if let contentBlock = json["content_block"] as? [String: Any] {
                 let blockType = contentBlock["type"] as? String ?? ""
