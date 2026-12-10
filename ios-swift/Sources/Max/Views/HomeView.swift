@@ -655,7 +655,7 @@ struct HomeView: View {
 
     private var orbButton: some View {
         Button(action: viewModel.handleOrbTap) {
-            OrbView(state: viewModel.orbState(isPlayingSpeech: playback.isSpeaking && !playback.isPreparingSpeech), size: 64)
+            OrbView(state: viewModel.orbState(isPlayingSpeech: playback.isSpeaking && !playback.isPreparingSpeech), size: 64, reaction: viewModel.mascotReaction)
                 .contentShape(Circle())
         }
         .accessibilityLabel(viewModel.orbAccessibilityLabel)
@@ -1035,6 +1035,12 @@ final class HomeViewModel: ObservableObject {
                 self.conversationState = .idle
             }
         }.store(in: &voiceSubscriptions)
+    }
+
+    var mascotReaction: MascotMood? {
+        guard conversationState == .speaking else { return nil }
+        guard let reply = messages.last, reply.role == "assistant", !reply.content.isEmpty else { return .warm }
+        return MascotMood.reaction(to: reply.content)
     }
 
     func orbState(isPlayingSpeech: Bool) -> OrbState {
