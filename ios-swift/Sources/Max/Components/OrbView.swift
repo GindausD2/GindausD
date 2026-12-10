@@ -2,7 +2,7 @@ import SwiftUI
 
 enum OrbState { case idle, listening, thinking, speaking }
 
-enum MascotMood: String, CaseIterable {
+enum MascotMood: String, CaseIterable, Sendable {
     case calm, warm, listening, curious, thinking, unsure, delighted, startled, sad, detached, angry
 
     // Conservative, local expression cues. Never treat this as a diagnosis of the user.
@@ -24,6 +24,7 @@ struct OrbView: View {
     var state: OrbState = .idle
     var size: CGFloat = 128
     var reaction: MascotMood? = nil
+    var audioLevel: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
@@ -38,7 +39,7 @@ struct OrbView: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active || mood == .detached)) { context in
-            MascotFrame(mood: mood, speaking: state == .speaking, size: size,
+            MascotFrame(mood: mood, speaking: state == .speaking, audioLevel: audioLevel, size: size,
                         time: reduceMotion || scenePhase != .active ? 0 : context.date.timeIntervalSinceReferenceDate,
                         reduceMotion: reduceMotion || scenePhase != .active)
         }
@@ -50,6 +51,7 @@ struct OrbView: View {
 private struct MascotFrame: View {
     let mood: MascotMood
     let speaking: Bool
+    let audioLevel: CGFloat
     let size: CGFloat
     let time: TimeInterval
     let reduceMotion: Bool
@@ -99,7 +101,7 @@ private struct MascotFrame: View {
         if reduceMotion { return 0 }
         if mood == .startled { return 0.09 }
         if mood == .sad { return -0.045 }
-        return wave(speaking ? 7 : 1.5) * (speaking ? 0.025 : 0.012)
+        return (speaking || mood == .listening ? min(1, max(0, audioLevel)) * 0.075 : 0) + wave(1.5) * 0.012
     }
 
     private var blink: CGFloat {
