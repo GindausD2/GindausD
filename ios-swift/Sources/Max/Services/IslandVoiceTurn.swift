@@ -108,13 +108,14 @@ final class IslandVoiceTurn {
             }
             try check()
             await activity.showIslandTurn(.thinking)
-            let reply = try await ClaudeService.shared.islandAnswer(question, scope: scope)
+            var mood: MascotMood?
+            let reply = try await ClaudeService.shared.islandAnswer(question, scope: scope) { mood = $0 }
             try check()
             guard !reply.isEmpty else { throw ClaudeError.invalidResponse }
             let settings = StorageService.shared.loadSettings()
             if settings.voiceEnabled {
                 voice.speak(reply, preferredVoice: settings.preferredVoice, island: true)
-                if voice.isSpeaking { await activity.showIslandTurn(.speaking, reply) }
+                if voice.isSpeaking { await activity.showIslandTurn(.speaking, reply, mood: mood?.rawValue) }
                 while voice.isSpeaking {
                     try check()
                     try await Task.sleep(for: .milliseconds(180))
