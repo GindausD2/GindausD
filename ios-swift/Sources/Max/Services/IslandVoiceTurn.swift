@@ -42,13 +42,13 @@ final class IslandVoiceTurn {
         }
     }
 
-    func activate() async throws {
+    func activate(screen: Data? = nil) async throws {
         if turn != nil {
             // A second deliberate activation cancels, never starts another recording.
             cancel()
             return
         }
-        let task = Task { try await self.run() }
+        let task = Task { try await self.run(screen: screen) }
         turn = task
         defer { turn = nil }
         try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -63,10 +63,15 @@ final class IslandVoiceTurn {
         }
     }
 
-    private func run() async throws {
+    static func requestsScreen(_ question: String) -> Bool {
+        let text = question.lowercased()
+        return ["my screen", "this screen", "on screen", "on my screen", "what i'm looking at", "what i’m looking at", "what am i looking at"].contains { text.contains($0) }
+    }
+
+    private func run(screen: Data?) async throws {
         let scope = try await Self.authorizedScope()
         try Task.checkCancellation()
-        if UIApplication.shared.applicationState == .active {
+        if UIApplication.shared.applicationState == .active && screen == nil {
             MaxShortcutRequest.enqueue(.voice)
             return
         }
@@ -103,20 +108,31 @@ final class IslandVoiceTurn {
                 if endpoint.finished(text: voice.transcript, elapsed: start.duration(to: clock.now)) { break }
                 try await Task.sleep(for: .milliseconds(150))
             }
-            guard let question = await voice.finishIslandQuestion() else {
+            let spokenQuestion = await voice.finishIslandQuestion()
+            guard let question = spokenQuestion ?? (screen != nil ? "Explain what is visible in this screenshot and what it means." : nil) else {
                 throw Notice("I didn’t catch that. Press the orb to try again.")
             }
             try check()
             await activity.showIslandTurn(.thinking)
             var mood: MascotMood?
-            let reply = try await ClaudeService.shared.islandAnswer(question, scope: scope) { mood = $0 }
+            let reply: String
+            if screen == nil && Self.requestsScreen(question) {
+                reply = "I can explain your screen if you share a screenshot. Run the Ask Max About Screen shortcut with a screenshot of this app."
+                mood = .warm
+            } else {
+                reply = try await ClaudeService.shared.islandAnswer(question, scope: scope, imageData: screen) { mood = $0 }
+            }
             try check()
             guard !reply.isEmpty else { throw ClaudeError.invalidResponse }
             let settings = StorageService.shared.loadSettings()
             if settings.voiceEnabled {
                 voice.speak(reply, preferredVoice: settings.preferredVoice, island: true)
-                if voice.isSpeaking { await activity.showIslandTurn(.speaking, reply, mood: mood?.rawValue) }
+                var announcedSpeech = false
                 while voice.isSpeaking {
+                    if !voice.isPreparingSpeech && !announcedSpeech {
+                        announcedSpeech = true
+                        await activity.showIslandTurn(.speaking, reply, mood: mood?.rawValue)
+                    }
                     try check()
                     try await Task.sleep(for: .milliseconds(180))
                 }
