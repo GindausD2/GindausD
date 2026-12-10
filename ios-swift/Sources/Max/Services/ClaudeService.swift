@@ -367,7 +367,7 @@ final class ClaudeService {
     }
 
     /// One question only. No history, tool execution or sheets while another app is visible.
-    func islandAnswer(_ question: String, scope: String) async throws -> String {
+    func islandAnswer(_ question: String, scope: String, onMood: (@MainActor @Sendable (MascotMood) -> Void)? = nil) async throws -> String {
         let session = try await AuthService.shared.managedSession()
         guard session.userID == scope else { throw ClaudeError.signInRequired }
         var answer = ""
@@ -375,6 +375,7 @@ final class ClaudeService {
             messages: [Message(role: "user", content: question)], conversationHistory: [],
             round: 0, island: true) { chunk in
                 if case .text(let delta) = chunk { answer += delta }
+                if case .mascotMood(let mood) = chunk { onMood?(mood) }
             }
         return ReplyText.display(answer)
     }
@@ -434,7 +435,7 @@ final class ClaudeService {
             context: island ? "Give a short spoken answer. You cannot access personal data or take actions here; direct the user to Max when needed." : remembered,
             messages: apiMessages,
             tools: island ? [] : toolDefinitions,
-            mascot: !island
+            mascot: true
         )
 
         guard let base = URL(string: kMaxAPIBaseURL), base.scheme == "https", base.host != nil else { throw ClaudeError.noAPIKey }
