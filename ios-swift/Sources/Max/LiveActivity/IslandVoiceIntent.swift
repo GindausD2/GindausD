@@ -14,7 +14,7 @@ struct ActivateMaxIntent: AudioRecordingIntent, LiveActivityIntent {
         throw NSError(domain: "Max.Island", code: 1, userInfo: [NSLocalizedDescriptionKey: "Open Max once, then try again."])
         #else
         try await IslandVoiceTurn.shared.activate()
-        return .result()
         #endif
+        return .result()
     }
 }
