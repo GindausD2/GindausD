@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 /// Standby is silent. Only an explicit voice invocation may start the microphone.
 struct StartMaxIslandIntent: LiveActivityIntent {
+    static var isDiscoverable: Bool { false }
     static var title: LocalizedStringResource = "Start Max Island"
     static var description = IntentDescription("Show Max’s orb without opening the app.")
     static let openAppWhenRun = false
@@ -20,6 +21,7 @@ struct StartMaxIslandIntent: LiveActivityIntent {
 }
 
 struct SaveThoughtIntent: AppIntent {
+    static var isDiscoverable: Bool { false }
     static var title: LocalizedStringResource = "Record a Memory"
     static var description = IntentDescription(
         "Opens Max to record a thought for you to review and save to Memory.",
@@ -64,32 +66,10 @@ struct AskMaxAboutScreenIntent: AudioRecordingIntent, LiveActivityIntent {
 struct MaxShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
-            intent: StartMaxIslandIntent(),
-            phrases: ["Show \(.applicationName) Island", "Start \(.applicationName) Island"],
-            shortTitle: "Start Max Island",
-            systemImageName: "capsule"
-        )
-        AppShortcut(
-            intent: SaveThoughtIntent(),
-            phrases: ["Record a memory with \(.applicationName)", "Capture an idea with \(.applicationName)"],
-            shortTitle: "Record a Memory",
-            systemImageName: "mic.badge.plus"
-        )
-        AppShortcut(
             intent: ActivateMaxIntent(),
-            phrases: [
-                "Activate \(.applicationName)",
-                "Start \(.applicationName)",
-                "Talk to \(.applicationName)"
-            ],
+            phrases: ["Activate \(.applicationName)", "Talk to \(.applicationName)"],
             shortTitle: "Activate Max",
             systemImageName: "waveform.circle.fill"
-        )
-        AppShortcut(
-            intent: SaveMaxThoughtIntent(),
-            phrases: ["Save a thought in \(.applicationName)"],
-            shortTitle: "Save a thought",
-            systemImageName: "waveform"
         )
     }
 }
