@@ -24,10 +24,10 @@ struct IslandOverviewView: View {
                         }
                         VStack(spacing: 14) {
                             HStack(spacing: 10) {
-                                MaxLogoView(width: 36)
+                                OrbView(size: 30)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("Max").font(.subheadline.weight(.semibold))
-                                    Text("Ready when you are").font(.caption).foregroundStyle(.white.opacity(0.7))
+                                    Text("Activate Max").font(.caption).foregroundStyle(.white.opacity(0.7))
                                 }
                                 Spacer()
                                 Image(systemName: "waveform").foregroundStyle(Color(hex: "#BCE8F5"))
@@ -38,7 +38,7 @@ struct IslandOverviewView: View {
                         }
                         shortcutSetup
                         VStack(spacing: 0) {
-                            islandRow("Ask Max", icon: "mic", detail: "Hold the island to expand it, then tap the blue orb and speak when it says Listening.")
+                            islandRow("Ask Max", icon: "mic", detail: "Hold the island to expand it, then tap the blue orb and speak when the voice indicator appears.")
 
                         }.glassCard(cornerRadius: 28)
                         VStack(spacing: 14) {
@@ -61,13 +61,20 @@ struct IslandOverviewView: View {
     private var shortcutSetup: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Connect with Shortcuts").font(.headline)
-            setupStep("1", title: "Open Max's shortcuts", detail: "Tap the button below to find Max in the Shortcuts app.")
-            setupStep("2", title: "Run Start Max Island", detail: "First talk to Max once in the app to allow microphone and speech access. Enable Live Activities and review AI privacy. Then run Start Max Island to show the orb.")
-            setupStep("3", title: "Keep Max within reach", detail: "Leave Max. Hold the island and tap its orb, or tap the orb on the Lock Screen card. Unlock if asked. Max shows one answer and reads it when voice is on.")
+            setupStep("1", title: "Open Shortcuts", detail: "Tap the button below and choose Activate Max. Allow microphone and speech access in Max first.")
+            setupStep("2", title: "Set your Action Button", detail: "Return to iPhone Settings, select Action Button, swipe to Shortcut and choose Activate Max. Enable Live Activities and review AI privacy first.")
+            setupStep("3", title: "Talk to Max", detail: "Press and hold the Action Button, or hold the Dynamic Island and tap the mascot. Ask a question or request an action. Unlock if asked.")
             ShortcutsLink()
                 .shortcutsLinkStyle(.automaticOutline)
                 .frame(maxWidth: .infinity)
-            Text("For the Action Button, choose Settings → Action Button → Shortcut → Activate Max. Press and hold to ask one question; press again to cancel.")
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            } label: {
+                Label("Open Settings", systemImage: "gear")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(GlassPillButtonStyle())
+            Text("iOS does not let Max open the Action Button settings page directly. From Settings, return to the main Settings list and select Action Button. On iPhones without one, use Shortcuts or the expanded island.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(20)
