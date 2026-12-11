@@ -151,6 +151,14 @@ public struct MaxActivityAttributes: ActivityAttributes {
             public var iconName: String
             public enum ReminderStage: String, Codable, Hashable { case setting, set }
             public var reminderStage: ReminderStage?
+            public var navigationPreview: UUID? = nil
+            public var navigationURL: URL? = nil
+            static var navigationDirectory: URL? {
+                FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.gindausd.max")?.appendingPathComponent("Library/Caches/NavigationActivity", isDirectory: true)
+            }
+            var navigationImageURL: URL? {
+                navigationPreview.flatMap { Self.navigationDirectory?.appendingPathComponent($0.uuidString + ".jpg") }
+            }
 
             public var taskHeading: String? {
                 if reminderStage == .setting { return "Setting reminder…" }
