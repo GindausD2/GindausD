@@ -102,18 +102,26 @@ final class IslandVoiceTurn {
             var endpoint = IslandQuestionEndpoint()
             let clock = ContinuousClock()
             let start = clock.now
+            var lastPreview = ""
+            var lastPreviewAt = start
             while true {
                 try check()
                 guard voice.isRecording else { throw Notice("Recording was interrupted. Try again.") }
+                let preview = String(voice.transcript.suffix(160))
+                if preview != lastPreview && lastPreviewAt.duration(to: clock.now) >= .milliseconds(900) {
+                    lastPreview = preview
+                    lastPreviewAt = clock.now
+                    await activity.showIslandTurn(.listening, preview)
+                }
                 if endpoint.finished(text: voice.transcript, elapsed: start.duration(to: clock.now)) { break }
                 try await Task.sleep(for: .milliseconds(150))
             }
             let spokenQuestion = await voice.finishIslandQuestion()
             guard let question = spokenQuestion ?? (screen != nil ? "Explain what is visible in this screenshot and what it means." : nil) else {
-                throw Notice("I didn’t catch that. Press the orb to try again.")
+                throw Notice("I didn’t catch that. Press the Max logo to try again.")
             }
             try check()
-            await activity.showIslandTurn(.thinking)
+            await activity.showIslandTurn(.thinking, question)
             var mood: MascotMood?
             let reply: String
             if screen == nil && Self.requestsScreen(question) {
