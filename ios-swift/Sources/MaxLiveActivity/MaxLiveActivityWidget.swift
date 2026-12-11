@@ -44,25 +44,28 @@ struct MaxLiveActivityWidget: Widget {
                     IslandHeader(state: context.state, expanded: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                DynamicIslandExpandedRegion(.trailing) {
+                    if context.state.phase != .idle { IslandVoiceIndicator(phase: context.state.phase) }
+                }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil {
+                    if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil || !context.state.snippet.isEmpty {
                         IslandDetails(state: context.state)
                             .padding(.horizontal, 6)
                     }
                 }
             } compactLeading: {
-                IslandOrb(size: 18, phase: context.state.phase, mood: context.state.mascotMood)
+                IslandLogo(width: 25)
             } compactTrailing: {
-                if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil {
+                if context.state.phase != .idle {
+                    IslandVoiceIndicator(phase: context.state.phase)
+                } else if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil {
                     Image(systemName: context.state.statusSymbol)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(glacier)
                         .accessibilityLabel(Text(context.state.statusLabel))
-                } else if context.state.phase != .idle {
-                    IslandVoiceIndicator(phase: context.state.phase)
                 }
             } minimal: {
-                IslandOrb(size: 17, phase: context.state.phase, mood: context.state.mascotMood)
+                IslandLogo(width: 22)
                     .accessibilityLabel(Text("Max, " + context.state.statusLabel))
             }
             .keylineTint(glacier)
@@ -72,48 +75,14 @@ struct MaxLiveActivityWidget: Widget {
     }
 }
 
-private struct IslandOrb: View {
-    let size: CGFloat
-    var phase: MaxAttr.ContentState.Phase = .idle
-    var mood: String? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var eyeHeight: CGFloat { phase == .listening ? 0.24 : 0.18 }
-    private var angry: Bool { mood == "angry" }
-    private var tint: Color { angry ? Color(red: 0.82, green: 0.22, blue: 0.34) : glacier }
-
+private struct IslandLogo: View {
+    let width: CGFloat
     var body: some View {
-        ZStack {
-            Circle().fill(RadialGradient(colors: [
-                angry ? Color(red: 1, green: 0.78, blue: 0.82) : Color(red: 0.87, green: 0.96, blue: 1),
-                angry ? Color(red: 0.70, green: 0.16, blue: 0.27) : Color(red: 0.35, green: 0.62, blue: 0.86),
-                angry ? Color(red: 0.31, green: 0.04, blue: 0.10) : Color(red: 0.08, green: 0.26, blue: 0.49)
-            ], center: .topLeading, startRadius: 0, endRadius: size))
-            Ellipse().fill(tint.opacity(0.5))
-                .frame(width: size * 0.85, height: size * 0.36)
-                .offset(y: size * 0.34)
-                .blur(radius: size * 0.04)
-            Ellipse().fill(.white.opacity(0.7))
-                .frame(width: size * 0.39, height: size * 0.13)
-                .rotationEffect(.degrees(-30))
-                .offset(x: -size * 0.19, y: -size * 0.29)
-            HStack(spacing: size * 0.15) {
-                ForEach(0..<2) { eye in
-                    Capsule().fill(.white)
-                        .frame(width: size * 0.13, height: size * eyeHeight)
-                        .rotationEffect(.degrees(angry ? (eye == 0 ? -32 : 32) : 0))
-                }
-            }
-            .offset(x: phase == .thinking ? size * 0.12 : 0,
-                    y: phase == .thinking ? -size * 0.13 : 0)
-            Circle().strokeBorder(.white.opacity(0.55), lineWidth: 0.6)
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .rotationEffect(.degrees(phase == .thinking ? 9 : 0))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: phase)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: mood)
-        .accessibilityHidden(true)
+        Image("MaxLogo")
+            .resizable()
+            .scaledToFit()
+            .frame(width: width, height: width)
+            .accessibilityHidden(true)
     }
 }
 
@@ -130,47 +99,30 @@ private struct IslandVoiceIndicator: View {
     }
 }
 
-private struct ExpandedIslandOrb: View {
-    let phase: MaxAttr.ContentState.Phase
-    var mood: String? = nil
-
-    var body: some View {
-        IslandOrb(size: 36, phase: phase, mood: mood)
-            .padding(2)
-            .overlay { Circle().strokeBorder(glacier.opacity(0.30), lineWidth: 0.65) }
-    }
-}
-
 private struct IslandHeader: View {
     let state: MaxAttr.ContentState
     var expanded = false
 
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 8) {
             if state.camera == nil {
                 Button(intent: ActivateMaxIntent()) {
-                    if expanded {
-                        ExpandedIslandOrb(phase: state.phase, mood: state.mascotMood).frame(width: 44, height: 44).contentShape(Rectangle())
-                    } else {
-                        IslandOrb(size: 30, phase: state.phase, mood: state.mascotMood).frame(width: 44, height: 44)
-                    }
+                    IslandLogo(width: expanded ? 30 : 32)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(state.phase == .idle ? "Ask Max" : "Max voice control")
-            } else if expanded {
-                ExpandedIslandOrb(phase: .idle).accessibilityHidden(true)
+                .accessibilityLabel(state.phase == .idle ? "Activate Max" : "Stop Max voice session")
             } else {
-                IslandOrb(size: 28).accessibilityHidden(true)
+                IslandLogo(width: 30)
             }
-            if expanded {
-                if state.phase != .idle && state.camera == nil {
-                    IslandVoiceIndicator(phase: state.phase)
-                }
-            } else {
+            if !expanded {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Max").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    Text(state.statusLabel).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.76))
+                    Text(state.statusLabel).font(.caption2).foregroundStyle(.white.opacity(0.76))
                 }
+                Spacer()
+                if state.phase != .idle { IslandVoiceIndicator(phase: state.phase) }
             }
         }
         .accessibilityElement(children: .contain)
