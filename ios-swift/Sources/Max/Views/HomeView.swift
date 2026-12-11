@@ -1587,7 +1587,6 @@ final class HomeViewModel: ObservableObject {
             return true
         }
         guard LocalWeatherRequest.recognizes(text) else { return false }
-        let scope = storage.accountScope
         let weatherTurn = UUID()
         turnID = weatherTurn
         conversationState = .thinking
