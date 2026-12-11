@@ -24,7 +24,7 @@ struct IslandOverviewView: View {
                         }
                         VStack(spacing: 14) {
                             HStack(spacing: 10) {
-                                OrbView(size: 30)
+                                MaxLogoView(width: 30)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("Max").font(.subheadline.weight(.semibold))
                                     Text("Activate Max").font(.caption).foregroundStyle(.white.opacity(0.7))
@@ -38,7 +38,7 @@ struct IslandOverviewView: View {
                         }
                         shortcutSetup
                         VStack(spacing: 0) {
-                            islandRow("Ask Max", icon: "mic", detail: "Hold the island to expand it, then tap the blue orb and speak when the voice indicator appears.")
+                            islandRow("Ask Max", icon: "mic", detail: "Hold the island to expand it, then tap the Max logo and speak when the voice indicator appears.")
 
                         }.glassCard(cornerRadius: 28)
                         VStack(spacing: 14) {
@@ -63,7 +63,7 @@ struct IslandOverviewView: View {
             Text("Connect with Shortcuts").font(.headline)
             setupStep("1", title: "Open Shortcuts", detail: "Tap the button below and choose Activate Max. Allow microphone and speech access in Max first.")
             setupStep("2", title: "Set your Action Button", detail: "Return to iPhone Settings, select Action Button, swipe to Shortcut and choose Activate Max. Enable Live Activities and review AI privacy first.")
-            setupStep("3", title: "Talk to Max", detail: "Press and hold the Action Button, or hold the Dynamic Island and tap the mascot. Ask a question or request an action. Unlock if asked.")
+            setupStep("3", title: "Talk to Max", detail: "Press and hold the Action Button, or hold the Dynamic Island and tap the Max logo. Ask a question or request an action. Unlock if asked.")
             ShortcutsLink()
                 .shortcutsLinkStyle(.automaticOutline)
                 .frame(maxWidth: .infinity)
