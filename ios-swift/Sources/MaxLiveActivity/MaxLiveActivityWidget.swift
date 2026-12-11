@@ -42,19 +42,28 @@ struct MaxLiveActivityWidget: Widget {
                     }
                 }
             } compactLeading: {
-                IslandLogo(width: 25)
+                IslandWidth { limited in
+                    IslandLogo(width: limited ? 17 : 25)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Max")
+                }
             } compactTrailing: {
-                if context.state.phase == .listening || context.state.phase == .thinking || context.state.phase == .speaking {
-                    IslandVoiceIndicator(state: context.state)
-                } else if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil {
-                    Image(systemName: context.state.statusSymbol)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(glacier)
-                        .accessibilityLabel(Text(context.state.statusLabel))
+                IslandWidth { limited in
+                    if context.state.phase == .listening || context.state.phase == .thinking || context.state.phase == .speaking {
+                        IslandVoiceIndicator(state: context.state, limitedWidth: limited)
+                    } else if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil {
+                        Image(systemName: context.state.statusSymbol)
+                            .font(.system(size: limited ? 10 : 12, weight: .semibold))
+                            .foregroundStyle(glacier)
+                            .accessibilityLabel(Text(context.state.statusLabel))
+                    }
                 }
             } minimal: {
-                IslandLogo(width: 22)
-                    .accessibilityLabel(Text("Max, " + context.state.statusLabel))
+                IslandWidth { limited in
+                    IslandLogo(width: limited ? 18 : 22)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text("Max, " + context.state.statusLabel))
+                }
             }
             .keylineTint(glacier)
             .widgetURL(URL(string: context.state.camera == nil ? "maxapp://listen" : "maxapp://camera"))
@@ -62,6 +71,32 @@ struct MaxLiveActivityWidget: Widget {
         .supplementalActivityFamilies([.small])
     }
 }
+
+private struct IslandWidth<Content: View>: View {
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        #if MAX_IOS_27_SDK
+        if #available(iOS 27.0, *) {
+            SystemIslandWidth(content: content)
+        } else {
+            content(false)
+        }
+        #else
+        content(false)
+        #endif
+    }
+}
+
+#if MAX_IOS_27_SDK
+@available(iOS 27.0, *)
+private struct SystemIslandWidth<Content: View>: View {
+    @Environment(\.isDynamicIslandLimitedInWidth) private var limited
+    let content: (Bool) -> Content
+
+    var body: some View { content(limited) }
+}
+#endif
 
 private struct IslandLogo: View {
     let width: CGFloat
@@ -73,15 +108,17 @@ private struct IslandLogo: View {
 
 private struct IslandVoiceIndicator: View {
     let state: MaxAttr.ContentState
+    var limitedWidth = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
             if state.phase == .listening || state.phase == .speaking {
                 let level = CGFloat(state.audioLevel ?? 0) / 10
-                HStack(spacing: 2) {
-                    ForEach(0..<5) { bar in
-                        let height = CGFloat(3 - abs(2 - bar)) * 4
+                let center = limitedWidth ? 1 : 2
+                HStack(spacing: limitedWidth ? 1 : 2) {
+                    ForEach(0..<(center * 2 + 1)) { bar in
+                        let height = CGFloat(center + 1 - abs(center - bar)) * 4
                         Capsule().frame(width: 2, height: 2 + level * height)
                     }
                 }
@@ -89,7 +126,7 @@ private struct IslandVoiceIndicator: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: state.audioLevel)
             } else {
                 Image(systemName: state.phase == .thinking ? "ellipsis" : state.phase.symbolName)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: limitedWidth ? 10 : 12, weight: .medium))
             }
         }
         .foregroundStyle(glacier)

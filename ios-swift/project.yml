@@ -132,15 +132,20 @@ targets:
     type: application
     platform: macOS
     sources: [Sources/MaxMac, Sources/MaxThoughts]
+    info:
+      path: Configuration/MaxMac-Info.plist
+      properties:
+        CFBundleDisplayName: Max
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: Record thoughts or include your microphone in a meeting recording you start.
+        NSAudioCaptureUsageDescription: Capture audio from a call app you select for meeting notes.
+        NSSpeechRecognitionUsageDescription: Transcribe recordings you choose to make in Max.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gindausd.max.mac
         TARGETED_DEVICE_FAMILY: ''
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Max
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Record thoughts or include your microphone in a meeting recording you start.
-        INFOPLIST_KEY_NSAudioCaptureUsageDescription: Capture audio from a call app you select for meeting notes.
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Transcribe recordings you choose to make in Max.
+        GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Configuration/MaxMac.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   MaxTests:

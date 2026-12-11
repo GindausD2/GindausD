@@ -24,6 +24,7 @@ final class MeetingCapture: NSObject, ObservableObject {
     private var work: Task<Void, Never>?
     private var includeMicrophone = false
     private var observingPicker = false
+    private let liveActivity = MacRecordingActivity()
 
     func chooseApp(includeMicrophone: Bool, language: Locale) {
         guard phase == .idle else { return }
@@ -97,8 +98,10 @@ final class MeetingCapture: NSObject, ObservableObject {
                     try? await stream.stopCapture()
                     return
                 }
-                startedAt = .now
+                let started = Date.now
+                startedAt = started
                 phase = .recording
+                liveActivity.start(.meeting, at: started) { [weak self] in self?.stop() }
             } catch {
                 guard sessionID == id else { return }
                 fail(error)
@@ -109,6 +112,7 @@ final class MeetingCapture: NSObject, ObservableObject {
     func stop(note: String? = nil) {
         guard phase == .recording, let activeStream = stream, let writer, let locale else { return }
         phase = .transcribing
+        liveActivity.advance(to: .transcribing)
         let id = sessionID
         work = Task {
             try? await activeStream.stopCapture()
@@ -139,6 +143,7 @@ final class MeetingCapture: NSObject, ObservableObject {
     func retryTranscript() {
         guard phase == .review, !pendingTracks.isEmpty, let locale else { return }
         phase = .transcribing
+        liveActivity.advance(to: .transcribing)
         let id = sessionID
         work = Task { await finishTranscript(locale: locale, id: id) }
     }
@@ -161,15 +166,18 @@ final class MeetingCapture: NSObject, ObservableObject {
                 removeAudio()
             }
             phase = .review
+            liveActivity.advance(to: .review)
         } catch {
             guard sessionID == id, !Task.isCancelled else { return }
             message = [captureNotice, "Max kept this meeting’s audio. Retry transcription or discard it."]
                 .compactMap { $0 }.joined(separator: " ")
             phase = .review
+            liveActivity.advance(to: .review)
         }
     }
 
     func discard() {
+        liveActivity.end()
         sessionID = UUID()
         pendingTracks.removeAll()
         captureNotice = nil

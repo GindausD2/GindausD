@@ -10,6 +10,8 @@ struct MaxMacApp: App {
             ThoughtsView(store: thoughts, scope: "device")
                 .tint(Color(red: 0.23, green: 0.52, blue: 0.68))
                 .frame(minWidth: 340, minHeight: 410)
+                .onOpenURL { MacRecordingActivity.handle($0) }
+                .task { await MacRecordingActivity.dismissOrphanedActivities() }
                 .toolbar {
                     if #available(macOS 26.0, *) {
                         Button("Meeting Notes", systemImage: "waveform") { showMeeting = true }

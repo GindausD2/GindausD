@@ -26,7 +26,7 @@ output="$project_root/build/internal-beta/$scheme-$MAX_BUILD_NUMBER"
 archive="$output/$scheme.xcarchive"
 [[ ! -e "$archive" ]] || { echo "This archive already exists: $archive"; exit 1; }
 mkdir -p "$output"
-xcodegen generate
+bash scripts/generate-project.sh
 xcodebuild -project Max.xcodeproj -scheme "$scheme" -configuration Release \
   -destination "$destination" -archivePath "$archive" \
   DEVELOPMENT_TEAM="$MAX_APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$MAX_BUILD_NUMBER" \
