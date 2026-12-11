@@ -78,10 +78,7 @@ struct MaxLiveActivityWidget: Widget {
 private struct IslandLogo: View {
     let width: CGFloat
     var body: some View {
-        Image("MaxLogo")
-            .resizable()
-            .scaledToFit()
-            .frame(width: width, height: width)
+        MaxLogoView(width: width)
             .accessibilityHidden(true)
     }
 }
