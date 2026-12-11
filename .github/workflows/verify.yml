@@ -117,14 +117,20 @@ jobs:
             build/Build/Products/Debug-iphonesimulator/Max.app \
             device-build/Build/Products/Release-iphoneos/Max.app
       - name: Run native V1 regression tests on iPhone Duo simulator
+        timeout-minutes: 12
         env:
           TEST_RUNNER_MAX_EXPORT_UPDATED_UI: '1'
         run: |
           set -o pipefail
           xcodebuild -project Max.xcodeproj -scheme Max -configuration Debug \
             -destination 'platform=iOS Simulator,name=iPhone Duo,OS=latest' \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
             -derivedDataPath build -resultBundlePath V1Tests.xcresult \
             CODE_SIGNING_ALLOWED=NO test | tee tests.log
+      - name: Report simulator state after a test interruption
+        if: failure() || cancelled()
+        run: xcrun simctl list devices available
       - name: Export simulator screenshot attachments
         if: always()
         run: |
