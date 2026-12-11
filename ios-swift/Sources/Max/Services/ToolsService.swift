@@ -1,3 +1,4 @@
+import MapKit
 import CoreLocation
 import WeatherKit
 import Contacts
@@ -79,6 +80,8 @@ final class ToolsService {
             return await getCalendarEvents(input: input)
         case "recall_places":
             return recallPlaces()
+        case "preview_navigation":
+            return await previewNavigation(input: input)
         case "get_directions":
             return await getDirections(input: input)
         default:
@@ -655,6 +658,64 @@ final class ToolsService {
             return d
         }
         return encodeResult(["visits": mapped, "count": mapped.count])
+    }
+
+    private func previewNavigation(input: [String: Any]) async -> String {
+        let scope = StorageService.shared.accountScope
+        guard let raw = input["destination"] as? String else { return encodeResult(["error": "Ask for a destination."]) }
+        let destination = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !destination.isEmpty, destination.count <= 250 else { return encodeResult(["error": "Choose a valid destination."]) }
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = destination
+        do {
+            let response = try await MKLocalSearch(request: request).start()
+            guard !Task.isCancelled, StorageService.shared.accountScope == scope else { return encodeResult(["error": "Session changed."]) }
+            guard let item = response.mapItems.first else { return encodeResult(["error": "No matching location. Ask for a more specific address."]) }
+            if response.mapItems.count > 1 {
+                return encodeResult(["error": "Multiple locations match. Ask for the city or full address.", "matches": response.mapItems.prefix(3).map { $0.placemark.title ?? $0.name ?? destination }])
+            }
+            let coordinate = item.placemark.coordinate
+            let title = item.name ?? destination
+            let address = item.placemark.title ?? destination
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = "maps.apple.com"
+            components.path = "/"
+            components.queryItems = [URLQueryItem(name: "daddr", value: "\(coordinate.latitude),\(coordinate.longitude)")]
+            var card = ToolCard(kind: .directions, line1: String(title.prefix(100)), line2: String(address.prefix(150)), iconName: "map.fill")
+            card.navigationURL = components.url
+            let options = MKMapSnapshotter.Options()
+            options.region = MKCoordinateRegion(center: coordinate, latitudinalMeters: 900, longitudinalMeters: 900)
+            options.size = CGSize(width: 300, height: 90)
+            options.scale = 2
+            if let snapshot = try? await MKMapSnapshotter(options: options).start(),
+               !Task.isCancelled, StorageService.shared.accountScope == scope,
+               let directory = ToolCard.navigationDirectory {
+                let point = snapshot.point(for: coordinate)
+                let image = UIGraphicsImageRenderer(size: snapshot.image.size).image { _ in
+                    snapshot.image.draw(at: .zero)
+                    UIColor.systemBlue.setFill()
+                    UIBezierPath(ovalIn: CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12)).fill()
+                    UIColor.white.setStroke()
+                    let outline = UIBezierPath(ovalIn: CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12))
+                    outline.lineWidth = 2
+                    outline.stroke()
+                }
+                if let data = image.jpegData(compressionQuality: 0.75) {
+                    let id = UUID()
+                    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    if (try? data.write(to: directory.appendingPathComponent(id.uuidString + ".jpg"), options: [.atomic, .completeFileProtection])) != nil { card.navigationPreview = id }
+                }
+            }
+            guard !Task.isCancelled, StorageService.shared.accountScope == scope else {
+                if let url = card.navigationImageURL { try? FileManager.default.removeItem(at: url) }
+                return encodeResult(["error": "Session changed."])
+            }
+            LiveActivityService.shared.showToolCard(card)
+            return encodeResult(["success": true, "destination": title, "address": address, "message": "Destination found. Tap Navigate to open Apple Maps. Navigation has not started."])
+        } catch {
+            return encodeResult(["error": "Could not look up this location. Try a full address."])
+        }
     }
 
     private func getDirections(input: [String: Any]) async -> String {
