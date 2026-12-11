@@ -6,6 +6,7 @@ import UIKit
 /// Shortcuts setup and a clearly labelled preview of Max's Live Activity controls.
 struct IslandOverviewView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var showVoiceText = LiveActivityService.showsVoiceText
     @State private var activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     @Environment(\.scenePhase) private var scenePhase
 
@@ -38,8 +39,14 @@ struct IslandOverviewView: View {
                         }
                         shortcutSetup
                         VStack(spacing: 0) {
-                            islandRow("Ask Max", icon: "mic", detail: "Hold the island to expand it, then tap the Max logo and speak when the voice indicator appears.")
-
+                            islandRow("Ask Max", icon: "mic", detail: "Hold the Island, tap the Max logo, and speak. Tap Stop or say ‘end conversation’ when you’re done.")
+                            Toggle("Show voice text on Live Activities", isOn: $showVoiceText)
+                                .padding(18)
+                                .onChange(of: showVoiceText) { _, value in LiveActivityService.showsVoiceText = value }
+                            Text("Shows what Max hears and says on the Island and Lock Screen. Island conversation history clears when the session ends.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding([.horizontal, .bottom], 18)
                         }.glassCard(cornerRadius: 28)
                         VStack(spacing: 14) {
                             Label(activitiesEnabled ? "Live Activities are available" : "Live Activities are turned off", systemImage: activitiesEnabled ? "checkmark.circle" : "info.circle")
@@ -47,7 +54,7 @@ struct IslandOverviewView: View {
                             Button("iPhone settings") {
                                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                             }.buttonStyle(GlassPillButtonStyle())
-                            Text("A Live Activity is temporary; iOS controls when it ends. Run the shortcut again to start a new session. iPhones without Dynamic Island use the Lock Screen. A single tap on the compact island opens Max.")
+                            Text("A Live Activity is temporary; iOS controls when it ends. Run the shortcut again to start a new session. iPhones without Dynamic Island can use the Lock Screen. If Live Activities are off, open Max and tap Talk. A single tap on the compact Island opens Max.")
                                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                     }.padding(.horizontal, 22).padding(.vertical, 24)

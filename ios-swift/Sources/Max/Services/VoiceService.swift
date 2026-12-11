@@ -108,8 +108,17 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         speechSynthesizer.delegate = self
         NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .merge(with: NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification))
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+            .receive(on: DispatchQueue.main).sink { [weak self] note in
                 guard let self else { return }
+                if note.name == AVAudioSession.interruptionNotification {
+                    guard note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
+                    if IslandVoiceTurn.shared.isRunning {
+                        IslandVoiceTurn.shared.interrupt()
+                        return
+                    }
+                } else if IslandVoiceTurn.shared.isRunning {
+                    return
+                }
                 // Permission prompts can make the app inactive before a recording exists.
                 if let onThoughtInterruption = self.onThoughtInterruption, self.isRecording {
                     onThoughtInterruption()
@@ -579,16 +588,6 @@ extension VoiceService: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange, utterance: AVSpeechUtterance) {
         Task { @MainActor in
             guard self.currentUtterance === utterance, self.isSpeaking else { return }
-            // Native speech callbacks expose timing, not PCM amplitude.
-            self.outputLevel = 0.65
-            self.meterTask?.cancel()
-            self.meterTask = Task { @MainActor [weak self] in
-                for _ in 0..<8 {
-                    do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
-                    guard let self else { return }
-                    self.outputLevel *= 0.72
-                }
-            }
             guard UIApplication.shared.applicationState == .active,
                   StorageService.shared.loadSettings().speakingHapticsEnabled ?? true else { return }
             let now = ProcessInfo.processInfo.systemUptime

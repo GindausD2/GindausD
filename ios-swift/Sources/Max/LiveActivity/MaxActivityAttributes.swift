@@ -19,7 +19,8 @@ public struct MaxActivityAttributes: ActivityAttributes {
         public var phase: Phase
         /// Latest transcript snippet (truncated to ~60 chars for compact display)
         public var snippet: String
-        public var mascotMood: String? = nil
+        public var audioLevel: UInt8?
+        public var isVoiceSession: Bool?
         /// Optional action card shown after a tool executes (Uber, flight, email, etc.)
         public var toolCard: ToolCard?
 
@@ -114,6 +115,8 @@ public struct MaxActivityAttributes: ActivityAttributes {
             case listening // mic is active, recording user speech
             case thinking  // waiting for Max’s response
             case speaking  // TTS is playing the response
+            case interrupted
+            case ended
 
             public var label: String {
                 switch self {
@@ -121,6 +124,8 @@ public struct MaxActivityAttributes: ActivityAttributes {
                 case .listening: return "Listening…"
                 case .thinking:  return "Thinking…"
                 case .speaking:  return "Speaking…"
+                case .interrupted: return "Interrupted"
+                case .ended: return "Conversation ended"
                 }
             }
 
@@ -130,6 +135,8 @@ public struct MaxActivityAttributes: ActivityAttributes {
                 case .listening: return "mic.fill"
                 case .thinking:  return "brain"
                 case .speaking:  return "speaker.wave.2.fill"
+                case .interrupted: return "pause.circle"
+                case .ended: return "waveform"
                 }
             }
         }
@@ -153,6 +160,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
             public var reminderStage: ReminderStage?
             public var navigationPreview: UUID? = nil
             public var navigationURL: URL? = nil
+            public var routeSummary: String?
             static var navigationDirectory: URL? {
                 FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.gindausd.max")?.appendingPathComponent("Library/Caches/NavigationActivity", isDirectory: true)
             }

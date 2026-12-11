@@ -4,12 +4,13 @@ import Foundation
 import Speech
 import UIKit
 
-/// A short, user-initiated exchange. Never resume the microphone after a reply or interruption.
+/// A bounded, user-initiated conversation. Never resume after interruption or cancellation.
 @MainActor
 final class IslandVoiceTurn {
     static let shared = IslandVoiceTurn()
     private var turn: Task<Void, Error>?
     private var ownsAudio = false
+    private var wasInterrupted = false
     var isRunning: Bool { turn != nil }
 
     struct Notice: LocalizedError {
@@ -48,6 +49,7 @@ final class IslandVoiceTurn {
             cancel()
             return
         }
+        wasInterrupted = false
         let task = Task { try await self.run(screen: screen) }
         turn = task
         defer { turn = nil }
@@ -61,6 +63,16 @@ final class IslandVoiceTurn {
             VoiceService.shared.stopSpeaking()
             ownsAudio = false
         }
+    }
+
+    func interrupt() {
+        wasInterrupted = true
+        cancel()
+    }
+
+    static func endsConversation(_ text: String) -> Bool {
+        let words = text.lowercased().split(whereSeparator: { !$0.isLetter }).joined(separator: " ")
+        return ["end conversation", "end the conversation", "stop listening", "goodbye max"].contains(words)
     }
 
     static func requestsScreen(_ question: String) -> Bool {
@@ -96,69 +108,94 @@ final class IslandVoiceTurn {
                 throw Notice("Open Max and review AI privacy before asking a question.")
             }
             ownsAudio = true
-            try await voice.startRecording(localOnly: false, island: true)
-            try check()
-            await activity.showIslandTurn(.listening)
-            var endpoint = IslandQuestionEndpoint()
-            let clock = ContinuousClock()
-            let start = clock.now
-            var lastPreview = ""
-            var lastPreviewAt = start
-            while true {
+            var history: [Message] = []
+            var lastReply = ""
+            for index in 0..<(screen == nil ? 4 : 1) {
                 try check()
-                guard voice.isRecording else { throw Notice("Recording was interrupted. Try again.") }
-                let preview = String(voice.transcript.suffix(160))
-                if preview != lastPreview && lastPreviewAt.duration(to: clock.now) >= .milliseconds(900) {
-                    lastPreview = preview
-                    lastPreviewAt = clock.now
-                    await activity.showIslandTurn(.listening, preview)
+                try await voice.startRecording(localOnly: false, island: true)
+                try check()
+                if index == 0, UIApplication.shared.applicationState == .active {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
                 }
-                if endpoint.finished(text: voice.transcript, elapsed: start.duration(to: clock.now)) { break }
-                try await Task.sleep(for: .milliseconds(150))
-            }
-            let spokenQuestion = await voice.finishIslandQuestion()
-            guard let question = spokenQuestion ?? (screen != nil ? "Explain what is visible in this screenshot and what it means." : nil) else {
-                throw Notice("I didn’t catch that. Press the Max logo to try again.")
-            }
-            try check()
-            await activity.showIslandTurn(.thinking, question)
-            var mood: MascotMood?
-            let reply: String
-            if screen == nil && Self.requestsScreen(question) {
-                reply = "I can explain your screen if you share a screenshot. Run the Ask Max About Screen shortcut with a screenshot of this app."
-                mood = .warm
-            } else {
-                reply = try await ClaudeService.shared.islandAnswer(question, scope: scope, imageData: screen) { mood = $0 }
-            }
-            try check()
-            guard !reply.isEmpty else { throw ClaudeError.invalidResponse }
-            let settings = StorageService.shared.loadSettings()
-            if settings.voiceEnabled {
+                await activity.showIslandTurn(.listening, clearCard: index == 0)
+                let spoken = try await listen(voice: voice, activity: activity, followUp: index > 0, check: check)
+                try check()
+                let question = spoken ?? (screen != nil ? "Explain what is visible in this screenshot and what it means." : nil)
+                guard let question else {
+                    if index == 0 { throw Notice("I didn’t catch that. Tap the Max logo to try again.") }
+                    break
+                }
+                if Self.endsConversation(question) { break }
+
+                await activity.showIslandTurn(.thinking, question, clearCard: true)
+                let reply: String
+                if screen == nil && Self.requestsScreen(question) {
+                    reply = "I can explain your screen if you share a screenshot with Max."
+                } else {
+                    reply = try await ClaudeService.shared.islandAnswer(question, scope: scope, history: history, imageData: screen)
+                }
+                try check()
+                guard !reply.isEmpty else { throw ClaudeError.invalidResponse }
+                lastReply = reply
+                history.append(Message(role: "user", content: question))
+                history.append(Message(role: "assistant", content: reply))
+
+                let settings = StorageService.shared.loadSettings()
+                guard settings.voiceEnabled else { break }
                 voice.speak(reply, preferredVoice: settings.preferredVoice, island: true)
-                var announcedSpeech = false
+                let clock = ContinuousClock()
+                var lastUpdate: ContinuousClock.Instant?
                 while voice.isSpeaking {
-                    if !voice.isPreparingSpeech && !announcedSpeech {
-                        announcedSpeech = true
-                        await activity.showIslandTurn(.speaking, reply, mood: mood?.rawValue)
-                    }
                     try check()
-                    try await Task.sleep(for: .milliseconds(180))
+                    if !voice.isPreparingSpeech,
+                       lastUpdate.map({ $0.duration(to: clock.now) >= .milliseconds(1400) }) ?? true {
+                        lastUpdate = clock.now
+                        await activity.showIslandTurn(.speaking, reply, level: Self.meter(voice.outputLevel))
+                    }
+                    try await Task.sleep(for: .milliseconds(120))
                 }
+                if lastUpdate == nil { break }
             }
             try check()
-            await activity.showIslandTurn(.idle, reply)
+            await activity.showIslandTurn(.ended, lastReply)
         } catch {
             if ownsAudio { voice.stopRecording(); voice.stopSpeaking() }
-            if AuthService.shared.currentUser?.id == scope, activity.hasActiveIsland {
-                let text = error is CancellationError ? "" : error.localizedDescription
-                // Don't replace an unrelated recording or a newer foreground conversation.
-                if !voice.isRecording && UIApplication.shared.applicationState != .active {
-                    await activity.showIslandTurn(.idle, text)
-                }
+            if AuthService.shared.currentUser?.id == scope, activity.hasActiveIsland, !voice.isRecording {
+                let cancelled = error is CancellationError
+                let phase: MaxActivityAttributes.ContentState.Phase = cancelled && !wasInterrupted ? .ended : .interrupted
+                let text = wasInterrupted ? "Audio was interrupted. Tap Max to try again." : cancelled ? "" : error.localizedDescription
+                await activity.showIslandTurn(phase, text, isStatus: true)
             }
-            throw error
+            if !(error is CancellationError) { throw error }
         }
     }
+
+    private func listen(voice: VoiceService, activity: LiveActivityService, followUp: Bool,
+                        check: () throws -> Void) async throws -> String? {
+        var endpoint = IslandQuestionEndpoint()
+        let clock = ContinuousClock()
+        let start = clock.now
+        var lastUpdate = start
+        while true {
+            try check()
+            guard voice.isRecording else { throw Notice("Recording was interrupted. Tap Max to try again.") }
+            let elapsed = start.duration(to: clock.now)
+            let preview = voice.transcript
+            if lastUpdate.duration(to: clock.now) >= .milliseconds(1400) {
+                lastUpdate = clock.now
+                await activity.showIslandTurn(.listening, preview, level: Self.meter(voice.inputLevel))
+            }
+            if endpoint.finished(text: preview, elapsed: elapsed, initialSilence: followUp ? .seconds(6) : .seconds(9)) { break }
+            try await Task.sleep(for: .milliseconds(120))
+        }
+        return await voice.finishIslandQuestion()
+    }
+
+    static func meter(_ level: CGFloat) -> UInt8 {
+        guard level.isFinite else { return 0 }
+        return UInt8((min(1, max(0, level)) * 10).rounded())
+    }
+
 }
 
 /// Bound a single question; do not start a microphone again when a timeout fires.
@@ -166,11 +203,11 @@ struct IslandQuestionEndpoint {
     private var lastText = ""
     private var lastChange = Duration.zero
 
-    mutating func finished(text: String, elapsed: Duration) -> Bool {
+    mutating func finished(text: String, elapsed: Duration, initialSilence: Duration = .seconds(9)) -> Bool {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if clean != lastText { lastText = clean; lastChange = elapsed }
         if elapsed >= .seconds(25) { return true }
-        if clean.isEmpty { return elapsed >= .seconds(9) }
+        if clean.isEmpty { return elapsed >= initialSilence }
         return elapsed - lastChange >= .seconds(2)
     }
 }

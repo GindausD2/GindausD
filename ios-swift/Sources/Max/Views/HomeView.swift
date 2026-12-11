@@ -655,7 +655,7 @@ struct HomeView: View {
 
     private var orbButton: some View {
         Button(action: viewModel.handleOrbTap) {
-            OrbView(state: viewModel.orbState(isPlayingSpeech: playback.isSpeaking && !playback.isPreparingSpeech), size: 64, reaction: viewModel.mascotReaction, audioLevel: playback.isSpeaking ? playback.outputLevel : playback.inputLevel)
+            OrbView(state: viewModel.orbState(isPlayingSpeech: playback.isSpeaking && !playback.isPreparingSpeech), size: 64)
                 .contentShape(Circle())
         }
         .accessibilityLabel(viewModel.orbAccessibilityLabel)
@@ -1035,14 +1035,6 @@ final class HomeViewModel: ObservableObject {
                 self.conversationState = .idle
             }
         }.store(in: &voiceSubscriptions)
-    }
-
-    @Published private var selectedMascotMood: MascotMood?
-
-    var mascotReaction: MascotMood? {
-        guard conversationState == .speaking else { return nil }
-        guard let reply = messages.last, reply.role == "assistant", !reply.content.isEmpty else { return .warm }
-        return selectedMascotMood ?? MascotMood.reaction(to: reply.content)
     }
 
     func orbState(isPlayingSpeech: Bool) -> OrbState {
@@ -1611,7 +1603,6 @@ final class HomeViewModel: ObservableObject {
 
     private func streamResponse(userText: String, imageData: Data? = nil, allowSpeech: Bool = true) {
         relatedOffer = nil
-        selectedMascotMood = nil
         if imageData == nil, respondToLocalRequest(userText, allowSpeech: allowSpeech)
             || respondToFollowUps(userText) || respondToPeopleRecall(userText) { return }
         let settings = storage.loadSettings()
@@ -1635,8 +1626,8 @@ final class HomeViewModel: ObservableObject {
         ) { [weak self] chunk in
             guard let self = self, self.turnID == thisTurn, self.loadedScope == self.storage.accountScope else { return }
             switch chunk {
-            case .mascotMood(let mood):
-                self.selectedMascotMood = mood
+            case .mascotMood:
+                break
             case .memoryReferences(let ids):
                 if let index = self.messages.firstIndex(where: { $0.id == streamId }) {
                     let existing = self.messages[index].memoryReferences ?? []
@@ -1657,7 +1648,6 @@ final class HomeViewModel: ObservableObject {
                     self.messages[idx].isStreaming = true
                 }
             case .resetReply:
-                self.selectedMascotMood = nil
                 fullText = ""
                 self.streamingText = ""
                 if let idx = self.messages.firstIndex(where: { $0.id == streamId }) {

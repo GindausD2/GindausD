@@ -1,18 +1,3 @@
-// MaxLiveActivity Widget Extension
-//
-// ── Xcode Setup Required ──────────────────────────────────────────────────────
-// 1. File → New → Target → Widget Extension
-//    · Name: MaxLiveActivity
-//    · Uncheck "Include Configuration App Intent"
-//    · Ensure "Include Live Activity" is checked
-// 2. Add MaxActivityAttributes.swift to this target's membership
-//    (or create a shared framework that both targets link against)
-// 3. In the main app's Info.plist add:
-//    NSSupportsLiveActivities → YES
-// 4. In the widget extension's Info.plist add:
-//    NSExtensionAttributes → NSWidgetWantsLocation → NO
-// ─────────────────────────────────────────────────────────────────────────────
-
 import ActivityKit
 import SwiftUI
 import WidgetKit
@@ -45,7 +30,10 @@ struct MaxLiveActivityWidget: Widget {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if context.state.phase != .idle { IslandVoiceIndicator(phase: context.state.phase) }
+                    HStack(spacing: 8) {
+                        IslandVoiceIndicator(state: context.state)
+                        if context.state.isVoiceSession == true { StopMaxVoiceButton() }
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil || !context.state.snippet.isEmpty {
@@ -56,8 +44,8 @@ struct MaxLiveActivityWidget: Widget {
             } compactLeading: {
                 IslandLogo(width: 25)
             } compactTrailing: {
-                if context.state.phase != .idle {
-                    IslandVoiceIndicator(phase: context.state.phase)
+                if context.state.isVoiceSession == true {
+                    IslandVoiceIndicator(state: context.state)
                 } else if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil {
                     Image(systemName: context.state.statusSymbol)
                         .font(.system(size: 12, weight: .semibold))
@@ -84,15 +72,40 @@ private struct IslandLogo: View {
 }
 
 private struct IslandVoiceIndicator: View {
-    let phase: MaxAttr.ContentState.Phase
+    let state: MaxAttr.ContentState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Image(systemName: phase == .thinking ? "ellipsis" : "waveform")
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(glacier)
-            .symbolEffect(.bounce, value: reduceMotion ? 0 : phase == .listening ? 1 : phase == .speaking ? 2 : 0)
-            .accessibilityLabel(phase.label)
+        Group {
+            if state.phase == .listening || state.phase == .speaking {
+                let level = CGFloat(state.audioLevel ?? 0) / 10
+                HStack(spacing: 2) {
+                    ForEach(0..<5) { bar in
+                        let height = CGFloat(3 - abs(2 - bar)) * 4
+                        Capsule().frame(width: 2, height: 2 + level * height)
+                    }
+                }
+                .frame(height: 15)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: state.audioLevel)
+            } else {
+                Image(systemName: state.phase == .thinking ? "ellipsis" : state.phase.symbolName)
+                    .font(.system(size: 12, weight: .medium))
+            }
+        }
+        .foregroundStyle(glacier)
+        .accessibilityLabel(state.phase.label)
+    }
+}
+
+private struct StopMaxVoiceButton: View {
+    var body: some View {
+        Button(intent: EndMaxVoiceIntent()) {
+            Text("Stop").font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).frame(minHeight: 34)
+                .background(.white.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("End Max conversation")
     }
 }
 
@@ -109,7 +122,7 @@ private struct IslandHeader: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(state.phase == .idle ? "Activate Max" : "Stop Max voice session")
+                .accessibilityLabel(state.isVoiceSession == true ? "Stop Max voice session" : "Activate Max")
             } else {
                 IslandLogo(width: 30)
             }
@@ -119,7 +132,8 @@ private struct IslandHeader: View {
                     Text(state.statusLabel).font(.caption2).foregroundStyle(.white.opacity(0.76))
                 }
                 Spacer()
-                if state.phase != .idle { IslandVoiceIndicator(phase: state.phase) }
+                IslandVoiceIndicator(state: state)
+                if state.isVoiceSession == true { StopMaxVoiceButton() }
             }
         }
         .accessibilityElement(children: .contain)
@@ -140,6 +154,9 @@ private struct IslandDetails: View {
                 }
                 detail(icon: card.iconName, title: card.line1, subtitle: card.line2)
                 if card.kind == .directions {
+                    if let route = card.routeSummary {
+                        Text(route).font(.caption).foregroundStyle(glacier).privacySensitive()
+                    }
                     if let url = card.navigationImageURL, let photo = UIImage(contentsOfFile: url.path) {
                         Image(uiImage: photo).resizable().scaledToFill()
                             .frame(height: 66).clipped()

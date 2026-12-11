@@ -688,6 +688,7 @@ final class ToolsService {
             options.region = MKCoordinateRegion(center: coordinate, latitudinalMeters: 900, longitudinalMeters: 900)
             options.size = CGSize(width: 300, height: 90)
             options.scale = 2
+            async let route = travelEstimate(to: item)
             if let snapshot = try? await MKMapSnapshotter(options: options).start(),
                !Task.isCancelled, StorageService.shared.accountScope == scope,
                let directory = ToolCard.navigationDirectory {
@@ -707,15 +708,36 @@ final class ToolsService {
                     if (try? data.write(to: directory.appendingPathComponent(id.uuidString + ".jpg"), options: [.atomic, .completeFileProtection])) != nil { card.navigationPreview = id }
                 }
             }
+            card.routeSummary = await route
             guard !Task.isCancelled, StorageService.shared.accountScope == scope else {
                 if let url = card.navigationImageURL { try? FileManager.default.removeItem(at: url) }
                 return encodeResult(["error": "Session changed."])
             }
             LiveActivityService.shared.showToolCard(card)
-            return encodeResult(["success": true, "destination": title, "address": address, "message": "Destination found. Tap Navigate to open Apple Maps. Navigation has not started."])
+            var result: [String: Any] = ["success": true, "destination": title, "address": address,
+                                         "message": "Destination found. Tap Navigate to open Apple Maps. Navigation has not started."]
+            if let estimate = card.routeSummary { result["routeEstimate"] = estimate }
+            return encodeResult(result)
         } catch {
             return encodeResult(["error": "Could not look up this location. Try a full address."])
         }
+    }
+
+    private func travelEstimate(to destination: MKMapItem) async -> String? {
+        // Keep the preview usable when location access or a drivable route is unavailable.
+        let authorization = CLLocationManager().authorizationStatus
+        guard authorization == .authorizedAlways || authorization == .authorizedWhenInUse else { return nil }
+        let request = MKDirections.Request()
+        request.source = .forCurrentLocation()
+        request.destination = destination
+        request.transportType = .automobile
+        let directions = MKDirections(request: request)
+        guard let route = try? await directions.calculate().routes.first,
+              route.expectedTravelTime > 0, route.distance > 0 else { return nil }
+        let duration = Duration.seconds(route.expectedTravelTime).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+        let distance = Measurement(value: route.distance, unit: UnitLength.meters)
+            .formatted(.measurement(width: .abbreviated, usage: .road))
+        return "\(duration) · \(distance) by car"
     }
 
     private func getDirections(input: [String: Any]) async -> String {
