@@ -23,6 +23,7 @@ final class LiveActivityService {
     static let shared = LiveActivityService()
     private init() {
         if let directory = CameraCard.previewDirectory { try? FileManager.default.removeItem(at: directory) }
+        if let directory = ToolCard.navigationDirectory { try? FileManager.default.removeItem(at: directory) }
     }
 
     typealias CameraCard = MaxActivityAttributes.ContentState.CameraCard
@@ -79,9 +80,10 @@ final class LiveActivityService {
 
     /// Replace an unrelated standby card and await delivery before the intent can suspend.
     func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "", mood: String? = nil) async {
-        cardExpiryTask?.cancel()
+        let keepNavigation = phase != .listening && currentState.toolCard?.kind == .directions
+        if !keepNavigation { cardExpiryTask?.cancel() }
         if let cameraSession { clearCamera(session: cameraSession) }
-        var state = MaxActivityAttributes.ContentState(phase: phase, snippet: String(text.prefix(160)))
+        var state = MaxActivityAttributes.ContentState(phase: phase, snippet: String(text.prefix(160)), toolCard: keepNavigation ? currentState.toolCard : nil)
         state.mascotMood = phase == .speaking ? mood : nil
         push(state)
         await updateTask?.value
@@ -185,7 +187,7 @@ final class LiveActivityService {
         var state = currentState
         state.toolCard = card
         push(state)
-        if card.reminderStage != .setting {
+        if card.reminderStage != .setting && card.kind != .directions {
             cardExpiryTask = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 self?.clearToolCard(matching: card)
@@ -250,6 +252,7 @@ final class LiveActivityService {
         updateTask?.cancel()
         updateTask = nil
         currentActivity = nil
+        if let url = currentState.toolCard?.navigationImageURL { try? FileManager.default.removeItem(at: url) }
         currentState = .init(phase: .idle, snippet: "")
         Task {
             await pendingUpdate?.value
@@ -261,6 +264,7 @@ final class LiveActivityService {
 
     private func push(_ state: MaxActivityAttributes.ContentState, alert: AlertConfiguration? = nil) {
         guard let activity = currentActivity else { return }
+        if let old = currentState.toolCard?.navigationImageURL, old != state.toolCard?.navigationImageURL { try? FileManager.default.removeItem(at: old) }
         currentState = state
         let version = generation
         let previous = updateTask
