@@ -654,6 +654,18 @@ final class ToolsService {
             return dict
         }
 
+        if fromIsland {
+            let event = events.first(where: { $0.endDate > now })
+            let title = event?.title ?? (today ? "Today’s calendar" : "Upcoming calendar")
+            let detail: String
+            if let event {
+                detail = event.isAllDay ? "All day" : event.startDate.formatted(date: .abbreviated, time: .shortened)
+            } else {
+                detail = today && !events.isEmpty ? "No more events today" : "No events scheduled"
+            }
+            LiveActivityService.shared.showToolCard(.init(kind: .calendar, line1: String(title.prefix(100)),
+                                                           line2: detail, iconName: "calendar"))
+        }
         return encodeResult(["events": mapped, "count": mapped.count, "daysAhead": Int(days)])
     }
 
@@ -672,18 +684,6 @@ final class ToolsService {
             if let p = v.person { d["person"] = p }
             if let n = v.note   { d["note"]   = n }
             return d
-        }
-        if fromIsland {
-            let event = events.first(where: { $0.endDate > now })
-            let title = event?.title ?? (today ? "Today’s calendar" : "Upcoming calendar")
-            let detail: String
-            if let event {
-                detail = event.isAllDay ? "All day" : event.startDate.formatted(date: .abbreviated, time: .shortened)
-            } else {
-                detail = today && !events.isEmpty ? "No more events today" : "No events scheduled"
-            }
-            LiveActivityService.shared.showToolCard(.init(kind: .calendar, line1: String(title.prefix(100)),
-                                                           line2: detail, iconName: "calendar"))
         }
         return encodeResult(["visits": mapped, "count": mapped.count])
     }
