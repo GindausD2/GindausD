@@ -151,7 +151,7 @@ struct MeetingCaptureView: View {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let thought = MaxThought(id: capture.sessionID, title: name.isEmpty ? "Meeting transcript" : String(name.prefix(160)),
                                  createdAt: capture.startedAt ?? Date(), source: "Mac meeting",
-                                 audio: nil, transcript: cleanedText)
+                                 audio: nil, transcript: cleanedText, localOnly: true)
         do {
             try store.save(thought, expectedScope: scope)
             dismiss()
