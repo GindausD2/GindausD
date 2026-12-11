@@ -65,29 +65,49 @@ private struct OrbFrame: View {
     }
 
     private var sphere: some View {
-        Circle()
-            .fill(RadialGradient(colors: [Color(hex: "#F3FCFF"), Color(hex: "#C9EAF5"), Color(hex: "#82BDD3"), Color(hex: "#427E9B")], center: .init(x: 0.25, y: 0.12), startRadius: 0, endRadius: size * 0.93))
-            .overlay { liquidFolds }
-            .overlay(alignment: .topLeading) {
-                Ellipse()
-                    .fill(LinearGradient(colors: [.white.opacity(0.9), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: size * 0.64, height: size * 0.28)
-                    .rotationEffect(.degrees(-35))
-                    .offset(x: size * 0.01, y: size * 0.09)
-                    .blur(radius: size * 0.025)
-            }
-            .overlay {
-                if state != .idle { movingLight }
-            }
-            .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.95), .white.opacity(0.08), .white.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+        let isSpeaking = state == .speaking
+        let horizontalPulse: CGFloat = isSpeaking ? 0.09 : 0.045
+        let verticalPulse: CGFloat = isSpeaking ? 0.045 : 0.02
+        let offset: CGFloat = moving && isSpeaking ? size * 0.018 * CGFloat(sin(phase * 12)) : 0
+
+        return shadedSphere
             .clipShape(Circle())
             .frame(width: size, height: size)
-            .scaleEffect(
-                x: 1 + pulse * (state == .speaking ? 0.09 : 0.045),
-                y: 1 - pulse * (state == .speaking ? 0.045 : 0.02)
-            )
-            .offset(x: moving && state == .speaking ? size * 0.018 * CGFloat(sin(phase * 12)) : 0)
+            .scaleEffect(x: 1 + pulse * horizontalPulse, y: 1 - pulse * verticalPulse)
+            .offset(x: offset)
             .shadow(color: Color(hex: "#6BA7BE").opacity(0.18), radius: size * 0.15, y: size * 0.12)
+    }
+
+    private var shadedSphere: some View {
+        let colors = ["#F3FCFF", "#C9EAF5", "#82BDD3", "#427E9B"].map { Color(hex: $0) }
+        let shading = RadialGradient(colors: colors, center: UnitPoint(x: 0.25, y: 0.12),
+                                     startRadius: 0, endRadius: size * 0.93)
+        return Circle()
+            .fill(shading)
+            .overlay { liquidFolds }
+            .overlay(alignment: .topLeading) { highlight }
+            .overlay { activeLight }
+            .overlay { rim }
+    }
+
+    private var highlight: some View {
+        let gloss = LinearGradient(colors: [Color.white.opacity(0.9), .clear], startPoint: .top, endPoint: .bottom)
+        return Ellipse()
+            .fill(gloss)
+            .frame(width: size * 0.64, height: size * 0.28)
+            .rotationEffect(.degrees(-35))
+            .offset(x: size * 0.01, y: size * 0.09)
+            .blur(radius: size * 0.025)
+    }
+
+    @ViewBuilder private var activeLight: some View {
+        if state != .idle { movingLight }
+    }
+
+    private var rim: some View {
+        let gradient = LinearGradient(colors: [Color.white.opacity(0.95), .white.opacity(0.08), .white.opacity(0.65)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing)
+        return Circle().strokeBorder(gradient, lineWidth: 1)
     }
 
     private var liquidFolds: some View {
