@@ -139,6 +139,23 @@ private struct IslandDetails: View {
                     Text(heading).font(.headline).lineLimit(1)
                 }
                 detail(icon: card.iconName, title: card.line1, subtitle: card.line2)
+                if card.kind == .directions {
+                    if let url = card.navigationImageURL, let photo = UIImage(contentsOfFile: url.path) {
+                        Image(uiImage: photo).resizable().scaledToFill()
+                            .frame(height: 66).clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .accessibilityLabel("Destination map preview")
+                            .privacySensitive()
+                    }
+                    if let url = card.navigationURL {
+                        Link(destination: url) {
+                            Label("Navigate", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(glacier.opacity(0.2), in: Capsule())
+                        }.foregroundStyle(glacier)
+                    }
+                }
                 if card.kind == .reminder, card.reminderStage != nil {
                     reminderProgress(stage: card.reminderStage)
                 }
