@@ -20,6 +20,8 @@ final class IslandQuestionTests: XCTestCase {
 
     @MainActor
     func testVoiceStopCommandsAndAudioMeter() {
+        XCTAssertTrue(IslandVoiceTurn.requestsThought("Max, save this thought."))
+        XCTAssertFalse(IslandVoiceTurn.requestsThought("How can I save a thought?"))
         XCTAssertTrue(IslandVoiceTurn.endsConversation("End the conversation."))
         XCTAssertFalse(IslandVoiceTurn.endsConversation("How do I end a conversation?"))
         XCTAssertEqual(IslandVoiceTurn.meter(.nan), 0)
@@ -47,5 +49,14 @@ final class IslandQuestionTests: XCTestCase {
         XCTAssertEqual(ToolsService.navigationDestination(in: "Directions to Lagos"), "Lagos")
         XCTAssertNil(ToolsService.navigationDestination(in: "What can you tell me about Apple Park?"))
         XCTAssertNil(ToolsService.navigationDestination(in: "Can you take me to dinner in this story?"))
+    }
+
+    func testIslandTimerUsesSpokenDuration() {
+        let now = Date(timeIntervalSince1970: 1000)
+        XCTAssertEqual(IslandAlarmRequest.parse("Max, set a timer for five minutes.", now: now),
+                       .timer(now.addingTimeInterval(300)))
+        XCTAssertEqual(IslandAlarmRequest.parse("Cancel my timer", now: now), .cancelTimer)
+        XCTAssertEqual(IslandAlarmRequest.parse("Set a timer for 48 hours", now: now), .missingTime)
+        XCTAssertNil(IslandAlarmRequest.parse("How do timers work?", now: now))
     }
 }

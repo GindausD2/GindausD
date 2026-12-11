@@ -91,6 +91,10 @@ jobs:
         run: |
           xcodebuild -project Max.xcodeproj -scheme MaxWatch -configuration Debug \
             -destination 'generic/platform=watchOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Check meeting audio timestamps across pauses
+        run: |
+          swiftc Sources/MaxMac/MeetingAudioTimeline.swift scripts/MeetingAudioTimelineRegression.swift -o "$RUNNER_TEMP/max-meeting-timeline"
+          "$RUNNER_TEMP/max-meeting-timeline"
       - name: Build native Max Mac companion
         run: |
           xcodebuild -project Max.xcodeproj -scheme MaxMac -configuration Debug \

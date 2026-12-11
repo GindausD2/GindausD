@@ -12,12 +12,20 @@ final class IslandVoiceTurn {
     private var ownsAudio = false
     private var wasInterrupted = false
     private var reminderProposal: IslandReminderAction?
+    private var calendarProposal: IslandCalendarChange?
+    private var awaitingConfirmation: Bool { reminderProposal != nil || calendarProposal != nil }
+    private var thoughtAction: String?
+    private var thoughtState: MaxActivityAttributes.ContentState.ThoughtCaptureState?
     var isRunning: Bool { turn != nil }
 
     struct Notice: LocalizedError {
         let text: String
         init(_ text: String) { self.text = text }
         var errorDescription: String? { text }
+    }
+
+    struct ForegroundNeeded: LocalizedError {
+        var errorDescription: String? { "Open Max to use voice or grant the required permissions." }
     }
 
     static func authorizedScope() async throws -> String {
@@ -39,7 +47,7 @@ final class IslandVoiceTurn {
     static func requireActivity() throws {
         switch LiveActivityService.shared.startPersistentSession() {
         case .started, .resumed: break
-        case .disabled: throw Notice("Allow Live Activities for Max in Settings, then try again.")
+        case .disabled: throw ForegroundNeeded()
         case .failed: throw Notice("Max couldn’t start the island. Open Max once, then try again.")
         }
     }
@@ -53,7 +61,13 @@ final class IslandVoiceTurn {
         wasInterrupted = false
         let task = Task { try await self.run(screen: screen) }
         turn = task
-        defer { turn = nil; reminderProposal = nil }
+        defer {
+            turn = nil
+            reminderProposal = nil
+            calendarProposal = nil
+            thoughtAction = nil
+            thoughtState = nil
+        }
         try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
@@ -91,14 +105,33 @@ final class IslandVoiceTurn {
         }
     }
 
+    func prepareCalendar(input: [String: Any], scope: String) -> String {
+        guard isRunning else { return "This conversation ended." }
+        do {
+            let proposal = try IslandCalendarChange.proposal(input: input, scope: scope)
+            calendarProposal = proposal
+            LiveActivityService.shared.showToolCard(.init(kind: .calendar, line1: proposal.summary,
+                                                           line2: "Say Confirm or Cancel", iconName: "calendar"))
+            return "\(proposal.summary)? Say Confirm or Cancel."
+        } catch { return error.localizedDescription }
+    }
+
     private func answer(_ question: String, scope: String, history: [Message], screen: Data?) async throws -> String {
-        if let proposal = reminderProposal {
+        if awaitingConfirmation {
+            let reminder = reminderProposal
+            let calendar = calendarProposal
             reminderProposal = nil
+            calendarProposal = nil
             switch Self.commandWords(question) {
-            case "confirm", "yes", "yes confirm", "yes please": return await proposal.apply()
-            case "cancel", "no", "no cancel", "no thanks": return "Okay. Your reminder is unchanged."
+            case "confirm", "yes", "yes confirm", "yes please":
+                if let reminder { return await reminder.apply() }
+                if let calendar { return calendar.apply() }
+            case "cancel", "no", "no cancel", "no thanks": return "Okay. Nothing changed."
             default: break
             }
+        }
+        if screen == nil, let alarm = IslandAlarmRequest.parse(question) {
+            return await alarm.execute(scope: scope)
         }
         if screen == nil, let destination = ToolsService.navigationDestination(in: question) {
             return await ToolsService.shared.navigationReply(to: destination)
@@ -136,15 +169,16 @@ final class IslandVoiceTurn {
             }
             guard AVAudioApplication.shared.recordPermission == .granted,
                   SFSpeechRecognizer.authorizationStatus() == .authorized else {
-                throw Notice("Talk to Max once in the app and allow Microphone and Speech Recognition.")
+                throw ForegroundNeeded()
             }
             guard StorageService.shared.allowsCloudAI(scope: scope) else {
-                throw Notice("Open Max and review AI privacy before asking a question.")
+                throw ForegroundNeeded()
             }
             ownsAudio = true
             var history: [Message] = []
             var lastReply = ""
-            for index in 0..<(screen == nil ? 4 : 1) {
+            for index in 0..<(screen == nil ? 5 : 1) {
+                if index == 4 && !awaitingConfirmation { break }
                 try check()
                 try await voice.startRecording(localOnly: false, island: true)
                 try check()
@@ -160,6 +194,11 @@ final class IslandVoiceTurn {
                     break
                 }
                 if Self.endsConversation(question) { break }
+                if screen == nil && Self.requestsThought(question) {
+                    await activity.showIslandTurn(.thinking, clearCard: true)
+                    try await captureThought(scope: scope, voice: voice, activity: activity, check: check)
+                    return
+                }
 
                 await activity.showIslandTurn(.thinking, question, clearCard: true)
                 let reply = try await answer(question, scope: scope, history: history, screen: screen)
@@ -170,24 +209,31 @@ final class IslandVoiceTurn {
                 history.append(Message(role: "assistant", content: reply))
 
                 let settings = StorageService.shared.loadSettings()
-                guard settings.voiceEnabled || reminderProposal != nil else { break }
+                guard settings.voiceEnabled || awaitingConfirmation else { break }
                 if !settings.voiceEnabled { continue }
                 voice.speak(reply, preferredVoice: settings.preferredVoice, island: true)
                 let clock = ContinuousClock()
                 var lastUpdate: ContinuousClock.Instant?
+                var peak: CGFloat = 0
                 while voice.isSpeaking {
                     try check()
+                    peak = max(peak, voice.outputLevel)
                     if !voice.isPreparingSpeech,
                        lastUpdate.map({ $0.duration(to: clock.now) >= .milliseconds(1400) }) ?? true {
                         lastUpdate = clock.now
-                        await activity.showIslandTurn(.speaking, reply, level: Self.meter(voice.outputLevel))
+                        await activity.showIslandTurn(.speaking, reply, level: Self.meter(peak))
+                        peak = 0
                     }
                     try await Task.sleep(for: .milliseconds(120))
                 }
-                if lastUpdate == nil && reminderProposal == nil { break }
+                if lastUpdate == nil && !awaitingConfirmation { break }
             }
             try check()
-            await activity.showIslandTurn(.ended, lastReply)
+            if let notice = voice.playbackNotice, !lastReply.isEmpty, !LiveActivityService.showsVoiceText {
+                await activity.showIslandTurn(.ended, notice, isStatus: true)
+            } else {
+                await activity.showIslandTurn(.ended, lastReply)
+            }
         } catch {
             if ownsAudio { voice.stopRecording(); voice.stopSpeaking() }
             if AuthService.shared.currentUser?.id == scope, activity.hasActiveIsland, !voice.isRecording {
@@ -200,20 +246,91 @@ final class IslandVoiceTurn {
         }
     }
 
+    static func requestsThought(_ question: String) -> Bool {
+        ["save this thought", "save a thought", "max save this thought", "max save a thought",
+         "record a thought", "max record a thought"].contains(commandWords(question))
+    }
+
+    func handleThoughtAction(id: UUID, action: String) -> Bool {
+        guard let thoughtState, thoughtState.id == id, thoughtAction == nil else { return false }
+        let allowed = thoughtState.startedAt != nil ? ["review"] : ["save", "discard"]
+        guard allowed.contains(action) else { return false }
+        thoughtAction = action
+        return true
+    }
+
+    private func captureThought(scope: String, voice: VoiceService, activity: LiveActivityService,
+                                check: () throws -> Void) async throws {
+        let storage = StorageService.shared
+        guard storage.usesSavedMemory else { throw Notice("Turn on Saved Memory in Max to save a thought.") }
+        let started = Date()
+        let id = UUID()
+        try await voice.startRecording(localOnly: true, island: true)
+        try check()
+        let recording = MaxActivityAttributes.ContentState.ThoughtCaptureState(id: id, startedAt: started)
+        thoughtState = recording
+        voice.onRecordingLimit = { [weak self] in _ = self?.handleThoughtAction(id: id, action: "review") }
+        defer {
+            voice.onRecordingLimit = nil
+            thoughtState = nil
+            thoughtAction = nil
+        }
+        await activity.showIslandTurn(.listening, clearCard: true, thought: recording)
+        while thoughtAction == nil {
+            try check()
+            guard voice.isRecording else { throw Notice("The thought recording was interrupted.") }
+            try await Task.sleep(for: .milliseconds(1400))
+            try check()
+            await activity.showIslandTurn(.listening, voice.transcript, level: Self.meter(voice.inputLevel), thought: recording)
+        }
+        await activity.showIslandTurn(.thinking, "Preparing thought for review", isStatus: true)
+        guard let captured = await voice.finishThoughtRecording() else { throw Notice("Max couldn’t finish this recording.") }
+        try check()
+        let text = captured.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard captured.audio != nil || !text.isEmpty else { throw Notice("Max didn’t capture audio or hear any words.") }
+
+        let review = MaxActivityAttributes.ContentState.ThoughtCaptureState(id: id, startedAt: nil)
+        thoughtState = review
+        thoughtAction = nil
+        await activity.showIslandTurn(.thinking, text, thought: review)
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(30)
+        while thoughtAction == nil && clock.now < deadline {
+            try check()
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try check()
+        guard thoughtAction == "save" else {
+            await activity.showIslandTurn(.ended, "Thought discarded", isStatus: true)
+            return
+        }
+        guard storage.usesSavedMemory else { throw Notice("Saved Memory is paused. The thought was discarded.") }
+        let thought = MaxThought(id: id, title: text.isEmpty ? "Voice thought" : String(text.prefix(100)),
+                                 createdAt: started, source: "Dynamic Island", audio: captured.audio,
+                                 transcript: text.isEmpty ? nil : text)
+        try ThoughtStore.shared.save(thought, expectedScope: scope.lowercased())
+        if UIApplication.shared.applicationState == .active { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        activity.showToolCard(.init(kind: .thought, line1: "Thought saved", line2: "", iconName: "checkmark.circle.fill"))
+        await activity.showIslandTurn(.ended)
+    }
+
     private func listen(voice: VoiceService, activity: LiveActivityService, followUp: Bool,
                         check: () throws -> Void) async throws -> String? {
         var endpoint = IslandQuestionEndpoint()
         let clock = ContinuousClock()
         let start = clock.now
         var lastUpdate = start
+        var peak: CGFloat = 0
         while true {
             try check()
             guard voice.isRecording else { throw Notice("Recording was interrupted. Tap Max to try again.") }
             let elapsed = start.duration(to: clock.now)
             let preview = voice.transcript
+            peak = max(peak, voice.inputLevel)
             if lastUpdate.duration(to: clock.now) >= .milliseconds(1400) {
                 lastUpdate = clock.now
-                await activity.showIslandTurn(.listening, preview, level: Self.meter(voice.inputLevel))
+                await activity.showIslandTurn(.listening, preview, level: Self.meter(peak))
+                peak = 0
             }
             if endpoint.finished(text: preview, elapsed: elapsed, initialSilence: followUp ? .seconds(6) : .seconds(9)) { break }
             try await Task.sleep(for: .milliseconds(120))

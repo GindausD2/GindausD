@@ -36,7 +36,7 @@ struct MaxLiveActivityWidget: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil || !context.state.snippet.isEmpty || context.state.phase == .ended || context.state.phase == .interrupted {
+                    if context.state.thought != nil || context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil || !context.state.snippet.isEmpty || context.state.phase == .ended || context.state.phase == .interrupted {
                         IslandDetails(state: context.state)
                             .padding(.horizontal, 6)
                     }
@@ -146,7 +146,9 @@ private struct IslandDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let camera = state.camera {
+            if let thought = state.thought {
+                thoughtDetails(thought)
+            } else if let camera = state.camera {
                 if showCameraPreview { cameraDetails(camera) }
             } else if let card = state.toolCard {
                 if let heading = card.taskHeading {
@@ -173,6 +175,12 @@ private struct IslandDetails: View {
                         }.foregroundStyle(glacier)
                     }
                 }
+                let now = Date()
+                if let end = card.countdownUntil, end > now {
+                    Text(timerInterval: now...end, countsDown: true)
+                        .font(.caption.monospacedDigit()).foregroundStyle(glacier)
+                        .accessibilityLabel("Time remaining")
+                }
                 if let url = card.attributionURL {
                     Link("Weather data by Apple", destination: url)
                         .font(.caption2).foregroundStyle(glacier)
@@ -198,6 +206,31 @@ private struct IslandDetails: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(.white)
+    }
+
+    private func thoughtDetails(_ thought: MaxAttr.ContentState.ThoughtCaptureState) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let start = thought.startedAt {
+                HStack {
+                    Label("Recording thought", systemImage: "record.circle")
+                    Spacer()
+                    Text(start, style: .timer).monospacedDigit().accessibilityLabel("Recording duration")
+                }.font(.caption.weight(.semibold))
+            } else {
+                Text("Review thought").font(.subheadline.weight(.semibold))
+            }
+            if !state.snippet.isEmpty {
+                Text(state.snippet).font(.caption).lineLimit(2).privacySensitive()
+            }
+            HStack(spacing: 12) {
+                if thought.startedAt != nil {
+                    Button(intent: ReviewIslandThoughtIntent(id: thought.id, action: "review")) { Text("Stop and review") }
+                } else {
+                    Button(intent: ReviewIslandThoughtIntent(id: thought.id, action: "save")) { Text("Save") }
+                    Button(intent: ReviewIslandThoughtIntent(id: thought.id, action: "discard")) { Text("Discard") }
+                }
+            }.font(.caption.weight(.semibold)).tint(glacier)
+        }
     }
 
     private func cameraDetails(_ camera: MaxAttr.ContentState.CameraCard) -> some View {

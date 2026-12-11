@@ -21,6 +21,12 @@ public struct MaxActivityAttributes: ActivityAttributes {
         public var snippet: String
         public var audioLevel: UInt8?
         public var isVoiceSession: Bool?
+        public var thought: ThoughtCaptureState?
+
+        public struct ThoughtCaptureState: Codable, Hashable {
+            let id: UUID
+            let startedAt: Date?
+        }
         /// Optional action card shown after a tool executes (Uber, flight, email, etc.)
         public var toolCard: ToolCard?
 
@@ -146,7 +152,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
         /// A compact card displayed in the Dynamic Island after a tool action completes.
         public struct ToolCard: Codable, Hashable {
             public enum Kind: String, Codable, Hashable {
-                case uber, flight, email, call, calendar, directions, news, reminder, weather
+                case uber, flight, email, call, calendar, directions, news, reminder, weather, thought, alarm
             }
             /// Card type — drives the icon tint and compact trailing icon
             public var kind: Kind
@@ -162,6 +168,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
             public var navigationURL: URL? = nil
             public var routeSummary: String?
             public var attributionURL: URL?
+            public var countdownUntil: Date?
             static var navigationDirectory: URL? {
                 FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.gindausd.max")?.appendingPathComponent("Library/Caches/NavigationActivity", isDirectory: true)
             }

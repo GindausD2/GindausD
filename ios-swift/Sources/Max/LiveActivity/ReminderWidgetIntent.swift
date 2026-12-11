@@ -37,6 +37,11 @@ struct ReminderWidgetIntent: LiveActivityIntent {
         } else if !ReminderActions.complete(reminder, scope: scope) {
             throw IslandVoiceTurn.Notice("This reminder changed. Tap the updated widget to try again.")
         }
+        if LiveActivityService.shared.hasActiveIsland {
+            let title = undo ? "Reminder reopened" : "Reminder completed"
+            LiveActivityService.shared.showToolCard(.init(kind: .reminder, line1: title,
+                                                           line2: reminder.title, iconName: "checkmark.circle.fill"))
+        }
         #endif
         return .result()
     }

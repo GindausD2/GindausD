@@ -301,6 +301,9 @@ struct ThoughtsView: View {
             // The stable ID also prevents reopening this draft if cleanup is interrupted.
             try? store.clearRecoveryDraft(expectedScope: draftScope)
             selectedID = thought.id
+            #if os(iOS)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
             message = nil
             showingEditor = false
             if canSync && store.syncEnabled { Task { await store.sync() } }

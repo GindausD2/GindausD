@@ -203,7 +203,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         let input = audioEngine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { stopRecording(); throw VoiceError.unavailable }
-        let capturedAudio = island ? nil : VerbatimAudioCapture(inputFormat: format)
+        let capturedAudio = island && !localOnly ? nil : VerbatimAudioCapture(inputFormat: format)
         audioCapture = capturedAudio
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request?.append(buffer)

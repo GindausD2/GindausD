@@ -95,12 +95,14 @@ final class LiveActivityService {
 
     /// Replace an unrelated standby card and await delivery before the intent can suspend.
     func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "",
-                        level: UInt8? = nil, clearCard: Bool = false, isStatus: Bool = false) async {
+                        level: UInt8? = nil, clearCard: Bool = false, isStatus: Bool = false,
+                        thought: MaxActivityAttributes.ContentState.ThoughtCaptureState? = nil) async {
         if clearCard { cardExpiryTask?.cancel() }
         if let cameraSession { clearCamera(session: cameraSession) }
         let snippet = Self.showsVoiceText || isStatus ? String(text.unicodeScalars.prefix(160)) : ""
         var state = MaxActivityAttributes.ContentState(phase: phase, snippet: snippet,
                                                        toolCard: clearCard ? nil : currentState.toolCard)
+        state.thought = thought
         state.audioLevel = level
         state.isVoiceSession = phase == .listening || phase == .thinking || phase == .speaking
         if state != currentState { push(state) }
@@ -140,6 +142,13 @@ final class LiveActivityService {
         state.isVoiceSession = nil
         state.snippet = Self.showsVoiceText ? clipped : ""
         push(state)
+    }
+
+    func updateVoiceMeter(_ level: CGFloat, phase: MaxActivityAttributes.ContentState.Phase) {
+        guard currentState.phase == phase, currentState.isVoiceSession != true else { return }
+        var state = currentState
+        state.audioLevel = IslandVoiceTurn.meter(level)
+        if state != currentState { push(state) }
     }
 
     @discardableResult
@@ -216,7 +225,8 @@ final class LiveActivityService {
         push(state)
         if card.reminderStage != .setting {
             cardExpiryTask = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(card.kind == .directions ? 90 : 25)) } catch { return }
+                let delay = card.countdownUntil.map { max(1, $0.timeIntervalSinceNow) } ?? (card.kind == .directions ? 90 : 25)
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 self?.clearToolCard(matching: card)
             }
         }
