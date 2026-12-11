@@ -36,7 +36,7 @@ struct MaxLiveActivityWidget: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil || !context.state.snippet.isEmpty {
+                    if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil || !context.state.snippet.isEmpty || context.state.phase == .ended || context.state.phase == .interrupted {
                         IslandDetails(state: context.state)
                             .padding(.horizontal, 6)
                     }
@@ -44,7 +44,7 @@ struct MaxLiveActivityWidget: Widget {
             } compactLeading: {
                 IslandLogo(width: 25)
             } compactTrailing: {
-                if context.state.isVoiceSession == true {
+                if context.state.phase == .listening || context.state.phase == .thinking || context.state.phase == .speaking {
                     IslandVoiceIndicator(state: context.state)
                 } else if context.state.camera != nil || context.state.toolCard != nil || context.state.emailAlert != nil {
                     Image(systemName: context.state.statusSymbol)
@@ -173,6 +173,10 @@ private struct IslandDetails: View {
                         }.foregroundStyle(glacier)
                     }
                 }
+                if let url = card.attributionURL {
+                    Link("Weather data by Apple", destination: url)
+                        .font(.caption2).foregroundStyle(glacier)
+                }
                 if card.kind == .reminder, card.reminderStage != nil {
                     reminderProgress(stage: card.reminderStage)
                 }
@@ -184,6 +188,9 @@ private struct IslandDetails: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(2)
                     .privacySensitive()
+            }
+            if (state.phase == .ended || state.phase == .interrupted) && state.toolCard == nil && state.snippet.isEmpty {
+                Text(state.phase.label).font(.caption).foregroundStyle(glacier)
             }
             if state.phase == .idle && state.camera == nil && state.snippet.isEmpty && state.toolCard == nil && state.emailAlert == nil {
                 Text("Tap Max to ask a question").font(.caption).foregroundStyle(glacier)
@@ -225,7 +232,7 @@ private struct IslandDetails: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.caption2).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+                    Text(subtitle).font(.caption2).foregroundStyle(.white.opacity(0.72)).lineLimit(2)
                 }
             }
             .privacySensitive()

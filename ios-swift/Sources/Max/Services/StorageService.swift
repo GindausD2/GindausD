@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import WidgetKit
 
 @MainActor
 final class StorageService {
@@ -15,6 +16,7 @@ final class StorageService {
     private let profilePhotoKey    = "max:profilePhoto"
     private let conversationsKey   = "max:conversations"
 
+    private var reminderWidgetUser: AuthUser?
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -24,7 +26,11 @@ final class StorageService {
     }
 
     var accountScope: String { UserDefaults.standard.string(forKey: "max.storage.scope") ?? "demo" }
-    func setAccountScope(_ scope: String) { UserDefaults.standard.set(scope, forKey: "max.storage.scope") }
+    func setAccountScope(_ scope: String) {
+        let changed = accountScope != scope
+        UserDefaults.standard.set(scope, forKey: "max.storage.scope")
+        if changed { publishReminderWidget() }
+    }
     private func scoped(_ key: String, scope: String? = nil) -> String { "max.account.\(scope ?? accountScope).\(key)" }
     private func readData(for key: String, scope: String? = nil) -> Data? {
         let target = scope ?? accountScope
@@ -133,7 +139,7 @@ final class StorageService {
         var values = loadReminders()
         guard let index = values.firstIndex(where: { $0.id == reminder.id }), let data = try? encoder.encode(values.enumerated().map { $0.offset == index ? reminder : $0.element }) else { return false }
         UserDefaults.standard.set(data, forKey: scoped(remindersKey))
-        NotificationCenter.default.post(name: ReminderNotifications.changed, object: nil)
+        remindersDidChange()
         return true
     }
 
@@ -542,6 +548,38 @@ final class StorageService {
 
     // MARK: - Reminders
 
+    var reminderWidgetAccessID: String {
+        let key = scoped("max:reminderWidgetAccessID")
+        if let id = UserDefaults.standard.string(forKey: key) { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: key)
+        return id
+    }
+
+    func setReminderWidgetUser(_ user: AuthUser?) {
+        reminderWidgetUser = user
+        publishReminderWidget()
+    }
+
+    private func publishReminderWidget() {
+        var snapshot: ReminderWidgetSnapshot?
+        if let user = reminderWidgetUser, user.storageScope == accountScope,
+           UUID(uuidString: accountScope) != nil, !user.demoIsExpired(at: Date()) {
+            let items = loadReminders().filter { $0.triggerKind == nil || $0.triggerKind == "time" }
+                .sorted { $0.fireDate < $1.fireDate }
+                .map { ReminderWidgetSnapshot.Item(id: $0.id, title: String($0.title.prefix(96)),
+                                                   fireDate: $0.fireDate, completedAt: $0.completedAt) }
+            snapshot = .init(accessID: reminderWidgetAccessID, items: items, expiresAt: user.trialExpiresAt)
+        }
+        ReminderWidgetSnapshot.write(snapshot)
+        WidgetCenter.shared.reloadTimelines(ofKind: ReminderWidgetSnapshot.kind)
+    }
+
+    private func remindersDidChange() {
+        publishReminderWidget()
+        NotificationCenter.default.post(name: ReminderNotifications.changed, object: nil)
+    }
+
     func loadReminders(scope: String? = nil) -> [Reminder] {
         guard let data = readData(for: remindersKey, scope: scope),
               let reminders = try? decoder.decode([Reminder].self, from: data)
@@ -554,17 +592,19 @@ final class StorageService {
         reminders.append(reminder)
         if let data = try? encoder.encode(reminders) {
             UserDefaults.standard.set(data, forKey: scoped(remindersKey, scope: scope))
-            NotificationCenter.default.post(name: ReminderNotifications.changed, object: nil)
+            if scope == nil || scope == accountScope { remindersDidChange() }
         }
     }
 
-    func deleteReminder(id: String) {
-        var reminders = loadReminders()
-        reminders.removeAll { $0.id == id }
-        if let data = try? encoder.encode(reminders) {
-            UserDefaults.standard.set(data, forKey: scoped(remindersKey))
-            NotificationCenter.default.post(name: ReminderNotifications.changed, object: nil)
-        }
+    @discardableResult
+    func deleteReminder(id: String) -> Bool {
+        let reminders = loadReminders()
+        guard reminders.contains(where: { $0.id == id }),
+              let data = try? encoder.encode(reminders.filter { $0.id != id }) else { return false }
+        UserDefaults.standard.set(data, forKey: scoped(remindersKey))
+        ReminderActions.removeNotifications(id: id)
+        remindersDidChange()
+        return true
     }
 
     // MARK: - Profile Photo
@@ -629,6 +669,8 @@ final class StorageService {
         clearMemories()
         removeData(for: notesKey)
         removeData(for: remindersKey)
+        removeData(for: "max:reminderWidgetAccessID")
+        remindersDidChange()
     }
 }
 

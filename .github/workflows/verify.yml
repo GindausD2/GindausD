@@ -118,6 +118,19 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
             -derivedDataPath build -resultBundlePath V1Tests.xcresult \
             CODE_SIGNING_ALLOWED=NO test | tee tests.log
+      - name: Export simulator screenshot attachments
+        if: always()
+        run: |
+          if [ -d V1Tests.xcresult ]; then
+            xcrun xcresulttool export attachments --path V1Tests.xcresult --output-path simulator-screenshots
+          fi
+      - name: Save simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screenshots
+          path: ios-swift/simulator-screenshots
+          if-no-files-found: ignore
       - name: Save native test evidence
         if: always()
         uses: actions/upload-artifact@v4

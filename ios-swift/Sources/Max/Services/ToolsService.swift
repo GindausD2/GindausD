@@ -15,7 +15,7 @@ final class ToolsService {
 
     // MARK: - Tool Executor
 
-    func execute(name: String, input: [String: Any], accountScope: String? = nil, requireReminderConfirmation: Bool = false, userText: String? = nil) async -> String {
+    func execute(name: String, input: [String: Any], accountScope: String? = nil, requireReminderConfirmation: Bool = false, userText: String? = nil, fromIsland: Bool = false) async -> String {
         guard !Task.isCancelled, accountScope == nil || accountScope == StorageService.shared.accountScope else {
             return encodeResult(["error": "Your session changed. Please try again."])
         }
@@ -57,7 +57,7 @@ final class ToolsService {
         case "schedule_reminder":
             return await scheduleReminder(input: input, confirm: requireReminderConfirmation, userText: userText)
         case "get_reminders":
-            return await getReminders()
+            return getReminders(input: input)
         case "save_place":
             return await savePlace(input: input)
         case "schedule_location_reminder":
@@ -65,7 +65,7 @@ final class ToolsService {
         case "schedule_context_reminder":
             return await scheduleContextReminder(input: input, confirm: requireReminderConfirmation)
         case "get_weather":
-            return await getWeather(input: input)
+            return await getWeather(input: input, fromIsland: fromIsland)
         case "book_flight", "book_uber":
             return encodeResult(["error": "Booking is not available in Max V1."])
         case "compose_email":
@@ -77,7 +77,7 @@ final class ToolsService {
         case "create_calendar_event":
             return await createCalendarEvent(input: input)
         case "get_calendar_events":
-            return await getCalendarEvents(input: input)
+            return await getCalendarEvents(input: input, fromIsland: fromIsland)
         case "recall_places":
             return recallPlaces()
         case "preview_navigation":
@@ -211,7 +211,21 @@ final class ToolsService {
         return (encodeResult(["facts": rows, "message": "These are the saved facts for the requested scope. When empty, say you have no matching saved fact. Do not infer one from old chats, cards, notes, or events."]), references)
     }
 
-    private func scheduleReminder(input: [String: Any], confirm: Bool = false, userText: String? = nil) async -> String {
+    func scheduleConfirmedIslandReminder(title: String, date: Date, scope: String) async -> String? {
+        guard StorageService.shared.accountScope == scope, !Task.isCancelled else { return "Your session changed." }
+        if StorageService.shared.loadReminders().contains(where: {
+            $0.completedAt == nil && $0.title.caseInsensitiveCompare(title) == .orderedSame &&
+            abs($0.fireDate.timeIntervalSince(date)) < 1
+        }) { return "You already have that reminder at this time." }
+        let raw = await scheduleReminder(input: ["title": title, "fireAt": ISO8601DateFormatter().string(from: date)],
+                                         requestPermission: false)
+        let result = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
+        if result?["success"] as? Bool == true { return nil }
+        return result?["error"] as? String ?? "Max couldn’t save the reminder."
+    }
+
+    private func scheduleReminder(input: [String: Any], confirm: Bool = false, userText: String? = nil,
+                                  requestPermission: Bool = true) async -> String {
         let scope = StorageService.shared.accountScope
         let title = input["title"] as? String ?? "Reminder"
         let body = input["body"] as? String ?? ""
@@ -268,9 +282,9 @@ final class ToolsService {
         LiveActivityService.shared.showToolCard(pendingCard)
         defer { LiveActivityService.shared.clearToolCard(matching: pendingCard) }
         let center = UNUserNotificationCenter.current()
-        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        let granted = await ReminderActions.canSchedule(center, requestPermission: requestPermission)
         guard granted else {
-            return encodeResult(["error": "Notification permission denied"])
+            return encodeResult(["error": "Allow notifications in Max’s iPhone settings, then try again."])
         }
         let remaining = fireDate.timeIntervalSinceNow
         guard remaining > 0, !Task.isCancelled, StorageService.shared.accountScope == scope, followUpStillValid() else {
@@ -319,19 +333,21 @@ final class ToolsService {
         }
     }
 
-    private func getReminders() async -> String {
+    private func getReminders(input: [String: Any]) -> String {
         let reminders = StorageService.shared.loadReminders()
         let isoFormatter = ISO8601DateFormatter()
-        let upcoming = reminders.filter { $0.completedAt == nil }
-        let mapped = upcoming.map { rem -> [String: Any] in
+        let today = input["day"] as? String == "today"
+        let upcoming = reminders.filter { $0.completedAt == nil && (!today || Calendar.current.isDateInToday($0.fireDate)) }
+            .sorted { $0.fireDate < $1.fireDate }
+        let mapped = upcoming.prefix(25).map { rem -> [String: Any] in
             [
                 "id": rem.id,
-                "title": rem.title,
-                "body": rem.body,
+                "title": String(rem.title.prefix(160)),
+                "body": String(rem.body.prefix(140)),
                 "fireDate": isoFormatter.string(from: rem.fireDate)
             ]
         }
-        return encodeResult(["reminders": mapped, "count": upcoming.count])
+        return encodeResult(["reminders": mapped, "count": upcoming.count, "moreResults": upcoming.count > mapped.count])
     }
 
     private func bookFlight(input: [String: Any]) async -> String {
@@ -583,26 +599,25 @@ final class ToolsService {
         }
     }
 
-    private func getCalendarEvents(input: [String: Any]) async -> String {
-        let daysStr = input["daysAhead"] as? String ?? "7"
-        let days = Double(daysStr) ?? 7
-
+    private func getCalendarEvents(input: [String: Any], fromIsland: Bool) async -> String {
+        let scope = StorageService.shared.accountScope
+        let days = min(30, max(1, Int(input["daysAhead"] as? String ?? "") ?? 7))
+        let today = input["period"] as? String == "today"
         let store = EKEventStore()
-        let granted: Bool
-        if #available(iOS 17.0, *) {
-            granted = (try? await store.requestFullAccessToEvents()) ?? false
-        } else {
-            granted = await withCheckedContinuation { continuation in
-                store.requestAccess(to: .event) { ok, _ in continuation.resume(returning: ok) }
+        if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
+            guard !fromIsland, (try? await store.requestFullAccessToEvents()) == true else {
+                return encodeResult(["error": "Open Max and allow full Calendar access to see your schedule."])
             }
         }
-        guard granted else {
-            return encodeResult(["error": "Calendar access denied"])
+        guard !Task.isCancelled, StorageService.shared.accountScope == scope else {
+            return encodeResult(["error": "Your session changed."])
         }
 
+        let calendar = Calendar.current
         let now = Date()
-        let end = now.addingTimeInterval(days * 86400)
-        let predicate = store.predicateForEvents(withStart: now, end: end, calendars: nil)
+        let start = today ? calendar.startOfDay(for: now) : now
+        let end = calendar.date(byAdding: .day, value: today ? 1 : days, to: start) ?? start
+        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
         let events = store.events(matching: predicate)
             .sorted { $0.startDate < $1.startDate }
 
@@ -630,6 +645,7 @@ final class ToolsService {
                 "start": displayFormatter.string(from: ev.startDate),
                 "end": displayFormatter.string(from: ev.endDate),
             ]
+            if fromIsland { return dict }
             if let loc = ev.location, !loc.isEmpty { dict["location"] = loc }
             // Prefer event URL, then scan notes for meeting link
             let linkSource = ev.url?.absoluteString ?? ev.notes
@@ -657,7 +673,38 @@ final class ToolsService {
             if let n = v.note   { d["note"]   = n }
             return d
         }
+        if fromIsland {
+            let event = events.first(where: { $0.endDate > now })
+            let title = event?.title ?? (today ? "Today’s calendar" : "Upcoming calendar")
+            let detail: String
+            if let event {
+                detail = event.isAllDay ? "All day" : event.startDate.formatted(date: .abbreviated, time: .shortened)
+            } else {
+                detail = today && !events.isEmpty ? "No more events today" : "No events scheduled"
+            }
+            LiveActivityService.shared.showToolCard(.init(kind: .calendar, line1: String(title.prefix(100)),
+                                                           line2: detail, iconName: "calendar"))
+        }
         return encodeResult(["visits": mapped, "count": mapped.count])
+    }
+
+    static func navigationDestination(in text: String) -> String? {
+        let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let spoken = phrase.replacingOccurrences(of: #"^(?:hey Max[, ]+|Max[, ]+)"#, with: "", options: [.regularExpression, .caseInsensitive])
+        for prefix in ["take me to ", "navigate to ", "directions to ", "give me directions to "] where spoken.lowercased().hasPrefix(prefix) {
+            let name = spoken.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
+            if !name.isEmpty { return name }
+        }
+        return nil
+    }
+
+    func navigationReply(to destination: String) async -> String {
+        let raw = await previewNavigation(input: ["destination": destination])
+        let result = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
+        if result?["success"] as? Bool == true {
+            return "I found \(result?["destination"] as? String ?? destination). Tap Navigate to open Apple Maps."
+        }
+        return result?["error"] as? String ?? "Max couldn’t find a map for that destination."
     }
 
     private func previewNavigation(input: [String: Any]) async -> String {
@@ -809,17 +856,16 @@ final class ToolsService {
         }
         let center = UNUserNotificationCenter.current()
         guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return encodeResult(["error": "Notification permission denied."]) }
-        let id = UUID().uuidString
-        let region = CLCircularRegion(center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude), radius: 200, identifier: id)
-        region.notifyOnEntry = true; region.notifyOnExit = false
-        let content = UNMutableNotificationContent(); content.title = title; content.body = "Arriving at \(name)"; content.sound = .default
+        let reminder = Reminder(title: title, body: "Arriving at \(name)", fireDate: .distantFuture,
+                                triggerKind: "location", placeID: place.id)
+        let id = reminder.id
         do {
-            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNLocationNotificationTrigger(region: region, repeats: false)))
+            try await center.add(ReminderNotifications.arrivalRequest(for: reminder, latitude: latitude, longitude: longitude))
             guard !Task.isCancelled, StorageService.shared.accountScope == scope else {
                 UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
                 return encodeResult(["error": "Your session changed. Please try again."])
             }
-            StorageService.shared.saveReminder(Reminder(id: id, title: title, body: content.body, fireDate: .distantFuture, triggerKind: "location", placeID: place.id), scope: scope)
+            StorageService.shared.saveReminder(reminder, scope: scope)
             return encodeResult(["success": true, "id": id, "title": title, "triggerKind": "location", "placeName": place.destination, "address": place.note ?? "", "message": "I'll remind you when iOS detects your arrival at \(place.destination). Location accuracy and device settings affect delivery."])
         } catch { return encodeResult(["error": "Couldn't save that arrival reminder."]) }
     }
@@ -838,17 +884,30 @@ final class ToolsService {
         return encodeResult(["success": true, "id": reminder.id, "title": title, "triggerKind": "context", "context": context, "message": "Saved ‘\(title)’. \(reminder.triggerSummary()); it does not monitor your activity."])
     }
 
-    private func getWeather(input: [String: Any]) async -> String {
+    private func getWeather(input: [String: Any], fromIsland: Bool) async -> String {
+        let scope = StorageService.shared.accountScope
+        let name = (input["placeName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let period = CurrentWeatherService.Period(rawValue: input["period"] as? String ?? "") ?? .current
         let saved = StorageService.shared.loadPlaceVisits()
-        let place: PlaceVisit?
-        if let name = input["placeName"] as? String { place = saved.last { $0.destination.caseInsensitiveCompare(name) == .orderedSame } }
-        else { place = saved.last { $0.latitude != nil && $0.longitude != nil } }
-        guard let place, let lat = place.latitude, let lon = place.longitude else { return encodeResult(["error": "Save a place with an address to enable weather."]) }
-        do {
-            let weather = try await WeatherService.shared.weather(for: CLLocation(latitude: lat, longitude: lon))
-            let temperature = weather.currentWeather.temperature.converted(to: .celsius).value
-            return encodeResult(["place": place.destination, "temperatureC": temperature, "condition": String(describing: weather.currentWeather.condition), "source": "Apple Weather", "attributionURL": "https://weatherkit.apple.com/legal-attribution.html"])
-        } catch { return encodeResult(["error": "Weather is unavailable. WeatherKit must be enabled for the release build."]) }
+        let place = name.flatMap { name in saved.last { $0.destination.caseInsensitiveCompare(name) == .orderedSame } }
+        let outcome = await CurrentWeatherService.forecast(period: period, name: name, savedPlace: place,
+                                                            requestPermission: !fromIsland)
+        guard !Task.isCancelled, StorageService.shared.accountScope == scope else {
+            return encodeResult(["error": "Your session changed."])
+        }
+        switch outcome {
+        case .forecast(let text, let credit):
+            if fromIsland {
+                var card = ToolCard(kind: .weather, line1: name ?? "Local weather", line2: text, iconName: "cloud.sun.fill")
+                card.attributionURL = credit.legalURL
+                LiveActivityService.shared.showToolCard(card)
+            }
+            return encodeResult(["forecast": text, "source": "Apple Weather", "attributionURL": credit.legalURL.absoluteString])
+        case .locationUnavailable:
+            return encodeResult(["error": "I couldn’t find that location. Name a city and country or allow Max to use your location in Settings."])
+        case .weatherUnavailable:
+            return encodeResult(["error": "Apple Weather is unavailable for that location right now."])
+        }
     }
 
     // MARK: - RSS Parser

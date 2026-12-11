@@ -11,6 +11,7 @@ final class IslandVoiceTurn {
     private var turn: Task<Void, Error>?
     private var ownsAudio = false
     private var wasInterrupted = false
+    private var reminderProposal: IslandReminderAction?
     var isRunning: Bool { turn != nil }
 
     struct Notice: LocalizedError {
@@ -52,7 +53,7 @@ final class IslandVoiceTurn {
         wasInterrupted = false
         let task = Task { try await self.run(screen: screen) }
         turn = task
-        defer { turn = nil }
+        defer { turn = nil; reminderProposal = nil }
         try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
@@ -71,8 +72,41 @@ final class IslandVoiceTurn {
     }
 
     static func endsConversation(_ text: String) -> Bool {
-        let words = text.lowercased().split(whereSeparator: { !$0.isLetter }).joined(separator: " ")
-        return ["end conversation", "end the conversation", "stop listening", "goodbye max"].contains(words)
+        ["end conversation", "end the conversation", "stop listening", "goodbye max"].contains(commandWords(text))
+    }
+
+    private static func commandWords(_ text: String) -> String {
+        text.lowercased().split(whereSeparator: { !$0.isLetter }).joined(separator: " ")
+    }
+
+    func prepareReminder(input: [String: Any], scope: String) -> String {
+        guard isRunning else { return "This conversation ended." }
+        do {
+            let proposal = try IslandReminderAction.proposal(input: input, scope: scope)
+            reminderProposal = proposal
+            LiveActivityService.shared.showToolCard(.init(kind: .reminder, line1: proposal.summary, line2: "Say Confirm or Cancel", iconName: "bell"))
+            return "\(proposal.summary)? Say Confirm or Cancel."
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func answer(_ question: String, scope: String, history: [Message], screen: Data?) async throws -> String {
+        if let proposal = reminderProposal {
+            reminderProposal = nil
+            switch Self.commandWords(question) {
+            case "confirm", "yes", "yes confirm", "yes please": return await proposal.apply()
+            case "cancel", "no", "no cancel", "no thanks": return "Okay. Your reminder is unchanged."
+            default: break
+            }
+        }
+        if screen == nil, let destination = ToolsService.navigationDestination(in: question) {
+            return await ToolsService.shared.navigationReply(to: destination)
+        }
+        if screen == nil && Self.requestsScreen(question) {
+            return "I can explain your screen if you share a screenshot with Max."
+        }
+        return try await ClaudeService.shared.islandAnswer(question, scope: scope, history: history, imageData: screen)
     }
 
     static func requestsScreen(_ question: String) -> Bool {
@@ -128,12 +162,7 @@ final class IslandVoiceTurn {
                 if Self.endsConversation(question) { break }
 
                 await activity.showIslandTurn(.thinking, question, clearCard: true)
-                let reply: String
-                if screen == nil && Self.requestsScreen(question) {
-                    reply = "I can explain your screen if you share a screenshot with Max."
-                } else {
-                    reply = try await ClaudeService.shared.islandAnswer(question, scope: scope, history: history, imageData: screen)
-                }
+                let reply = try await answer(question, scope: scope, history: history, screen: screen)
                 try check()
                 guard !reply.isEmpty else { throw ClaudeError.invalidResponse }
                 lastReply = reply
@@ -141,7 +170,8 @@ final class IslandVoiceTurn {
                 history.append(Message(role: "assistant", content: reply))
 
                 let settings = StorageService.shared.loadSettings()
-                guard settings.voiceEnabled else { break }
+                guard settings.voiceEnabled || reminderProposal != nil else { break }
+                if !settings.voiceEnabled { continue }
                 voice.speak(reply, preferredVoice: settings.preferredVoice, island: true)
                 let clock = ContinuousClock()
                 var lastUpdate: ContinuousClock.Instant?
@@ -154,7 +184,7 @@ final class IslandVoiceTurn {
                     }
                     try await Task.sleep(for: .milliseconds(120))
                 }
-                if lastUpdate == nil { break }
+                if lastUpdate == nil && reminderProposal == nil { break }
             }
             try check()
             await activity.showIslandTurn(.ended, lastReply)

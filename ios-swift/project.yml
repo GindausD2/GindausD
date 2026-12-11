@@ -68,6 +68,8 @@ targets:
     platform: iOS
     sources:
       - Sources/MaxWidget
+      - Sources/Max/LiveActivity/ReminderWidgetSnapshot.swift
+      - Sources/Max/LiveActivity/ReminderWidgetIntent.swift
       - Sources/Max/Components/MaxLogoView.swift
       - Sources/SharedBrand
     info:
@@ -79,6 +81,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAX_REMINDER_WIDGET"
         PRODUCT_BUNDLE_IDENTIFIER: com.gindausd.max.widget
         CODE_SIGN_ENTITLEMENTS: Configuration/Widget.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES

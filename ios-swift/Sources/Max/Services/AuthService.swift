@@ -57,6 +57,7 @@ final class AuthService: ObservableObject {
             }
             ThoughtStore.shared.open(scope: currentUser?.id?.lowercased())
             StorageService.shared.setAccountScope(scope)
+            StorageService.shared.setReminderWidgetUser(isDemoExpired ? nil : currentUser)
             if changedScope { CommitmentStore.shared.reconcileRequests(scope: scope) }
             if oldValue?.id != currentUser?.id || oldValue?.isDemo != currentUser?.isDemo {
                 Task { await StoreKitService.shared.refreshEntitlements() }
@@ -145,6 +146,7 @@ final class AuthService: ObservableObject {
     func markDemoExpired() {
         guard currentUser?.isDemo == true else { return }
         serverExpiredDemo = true
+        StorageService.shared.setReminderWidgetUser(nil)
         IslandVoiceTurn.shared.cancel()
         VoiceService.shared.stopRecording(); VoiceService.shared.stopSpeaking()
         VoiceService.shared.clearRecentCloudSpeech()

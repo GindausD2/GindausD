@@ -74,6 +74,7 @@ struct TodayOverview: View {
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }
         .onAppear { if scope.isEmpty { scope = storage.accountScope }; reload() }
+        .onReceive(NotificationCenter.default.publisher(for: ReminderNotifications.changed)) { _ in reload() }
         .onChange(of: auth.currentUser) { _, _ in reload() }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { _ in reload() }
         .sheet(item: $rescheduling, onDismiss: reload) { reminder in ReminderRescheduleView(reminder: reminder, scope: scope) }

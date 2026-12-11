@@ -40,4 +40,12 @@ final class IslandQuestionTests: XCTestCase {
         XCTAssertFalse(ActivateMaxIntent.openAppWhenRun)
         XCTAssertFalse(StartMaxIslandIntent.openAppWhenRun)
     }
+
+    @MainActor
+    func testExplicitDirectionsAreRoutedToAppleMaps() {
+        XCTAssertEqual(ToolsService.navigationDestination(in: "Max, take me to Apple Park."), "Apple Park")
+        XCTAssertEqual(ToolsService.navigationDestination(in: "Directions to Lagos"), "Lagos")
+        XCTAssertNil(ToolsService.navigationDestination(in: "What can you tell me about Apple Park?"))
+        XCTAssertNil(ToolsService.navigationDestination(in: "Can you take me to dinner in this story?"))
+    }
 }

@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import UserNotifications
 
@@ -24,6 +25,19 @@ enum ReminderNotifications {
         content.userInfo = [scopeKey: scope, "max.reminder.time": date.timeIntervalSince1970]
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
         return UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)
+    }
+
+    static func arrivalRequest(for reminder: Reminder, latitude: Double, longitude: Double) -> UNNotificationRequest {
+        let region = CLCircularRegion(center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+                                      radius: 200, identifier: reminder.id)
+        region.notifyOnEntry = true
+        region.notifyOnExit = false
+        let content = UNMutableNotificationContent()
+        content.title = reminder.title
+        content.body = reminder.body
+        content.sound = .default
+        return UNNotificationRequest(identifier: reminder.id, content: content,
+                                     trigger: UNLocationNotificationTrigger(region: region, repeats: false))
     }
 
     @MainActor

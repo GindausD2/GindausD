@@ -146,7 +146,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
         /// A compact card displayed in the Dynamic Island after a tool action completes.
         public struct ToolCard: Codable, Hashable {
             public enum Kind: String, Codable, Hashable {
-                case uber, flight, email, call, calendar, directions, news, reminder
+                case uber, flight, email, call, calendar, directions, news, reminder, weather
             }
             /// Card type — drives the icon tint and compact trailing icon
             public var kind: Kind
@@ -161,6 +161,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
             public var navigationPreview: UUID? = nil
             public var navigationURL: URL? = nil
             public var routeSummary: String?
+            public var attributionURL: URL?
             static var navigationDirectory: URL? {
                 FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.gindausd.max")?.appendingPathComponent("Library/Caches/NavigationActivity", isDirectory: true)
             }

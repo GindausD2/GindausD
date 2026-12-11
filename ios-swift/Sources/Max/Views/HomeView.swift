@@ -15,6 +15,7 @@ struct HomeView: View {
     @ObservedObject private var lifeApproval = LifeMemoryApproval.shared
     @StateObject private var viewModel: HomeViewModel
     @State private var showCompanion: Bool = false
+    @State private var openReminders = false
     @State private var showThoughts = false
     @State private var showThoughtsDock = false
     @State private var recordThoughtRequested = false
@@ -122,6 +123,9 @@ struct HomeView: View {
                 UserDefaults.standard.removeObject(forKey: "max.pendingBriefing")
                 viewModel.startMorningBriefing()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .maxOpenReminders)) { _ in
+                openPendingReminders()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .maxWidgetActivate)) { _ in
                 handlePendingShortcut()
             }
@@ -216,7 +220,7 @@ struct HomeView: View {
             .sheet(isPresented: $viewModel.showAIPrivacy) {
                 AIPrivacyView(scope: StorageService.shared.accountScope)
             }
-            .sheet(isPresented: $showCompanion) { CompanionView() }
+            .sheet(isPresented: $showCompanion, onDismiss: { openReminders = false }) { CompanionView(openReminders: openReminders) }
             .sheet(isPresented: $showProfile) { CompanionProfileSheet(onClearHistory: viewModel.clearHistory) }
             .sheet(isPresented: $showHistory) {
                 ConversationHistoryView(onNewChat: {
@@ -304,8 +308,16 @@ struct HomeView: View {
             }
     }
 
+    private func openPendingReminders() {
+        guard UserDefaults.standard.bool(forKey: "max.pendingReminders") else { return }
+        UserDefaults.standard.removeObject(forKey: "max.pendingReminders")
+        openReminders = true
+        showCompanion = true
+    }
+
     private func restoreConversation() {
         viewModel.loadMessages()
+        openPendingReminders()
         if scenePhase == .active { liveActivity.startPersistentSession() }
         handlePendingShortcut()
         if UserDefaults.standard.bool(forKey: "max.pendingBriefing") {

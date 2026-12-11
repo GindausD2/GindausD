@@ -42,6 +42,9 @@ struct MaxApp: App {
                     switch url.host {
                     case "listen":
                         MaxShortcutRequest.enqueue(.voice)
+                    case "reminders":
+                        UserDefaults.standard.set(true, forKey: "max.pendingReminders")
+                        NotificationCenter.default.post(name: .maxOpenReminders, object: nil)
                     case "thought":
                         MaxShortcutRequest.enqueue(.saveThought)
                     case "camera":
@@ -236,4 +239,8 @@ struct RootView: View {
     private var showHome: Bool {
         !authService.isDemoExpired && authService.currentUser?.allowsAccess(hasSubscription: store.isSubscribed, at: Date()) == true
     }
+}
+
+extension Notification.Name {
+    static let maxOpenReminders = Notification.Name("max.open.reminders")
 }
