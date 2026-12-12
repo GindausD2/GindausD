@@ -19,6 +19,14 @@ public struct MaxActivityAttributes: ActivityAttributes {
         public var phase: Phase
         /// Latest transcript snippet (truncated to ~60 chars for compact display)
         public var snippet: String
+        public var audioLevel: UInt8?
+        public var isVoiceSession: Bool?
+        public var thought: ThoughtCaptureState?
+
+        public struct ThoughtCaptureState: Codable, Hashable {
+            let id: UUID
+            let startedAt: Date?
+        }
         /// Optional action card shown after a tool executes (Uber, flight, email, etc.)
         public var toolCard: ToolCard?
 
@@ -113,6 +121,8 @@ public struct MaxActivityAttributes: ActivityAttributes {
             case listening // mic is active, recording user speech
             case thinking  // waiting for Max’s response
             case speaking  // TTS is playing the response
+            case interrupted
+            case ended
 
             public var label: String {
                 switch self {
@@ -120,6 +130,8 @@ public struct MaxActivityAttributes: ActivityAttributes {
                 case .listening: return "Listening…"
                 case .thinking:  return "Thinking…"
                 case .speaking:  return "Speaking…"
+                case .interrupted: return "Interrupted"
+                case .ended: return "Conversation ended"
                 }
             }
 
@@ -129,6 +141,8 @@ public struct MaxActivityAttributes: ActivityAttributes {
                 case .listening: return "mic.fill"
                 case .thinking:  return "brain"
                 case .speaking:  return "speaker.wave.2.fill"
+                case .interrupted: return "pause.circle"
+                case .ended: return "waveform"
                 }
             }
         }
@@ -138,7 +152,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
         /// A compact card displayed in the Dynamic Island after a tool action completes.
         public struct ToolCard: Codable, Hashable {
             public enum Kind: String, Codable, Hashable {
-                case uber, flight, email, call, calendar, directions, news, reminder
+                case uber, flight, email, call, calendar, directions, news, reminder, weather, thought, alarm
             }
             /// Card type — drives the icon tint and compact trailing icon
             public var kind: Kind
@@ -150,6 +164,17 @@ public struct MaxActivityAttributes: ActivityAttributes {
             public var iconName: String
             public enum ReminderStage: String, Codable, Hashable { case setting, set }
             public var reminderStage: ReminderStage?
+            public var navigationPreview: UUID? = nil
+            public var navigationURL: URL? = nil
+            public var routeSummary: String?
+            public var attributionURL: URL?
+            public var countdownUntil: Date?
+            static var navigationDirectory: URL? {
+                FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.gindausd.max")?.appendingPathComponent("Library/Caches/NavigationActivity", isDirectory: true)
+            }
+            var navigationImageURL: URL? {
+                navigationPreview.flatMap { Self.navigationDirectory?.appendingPathComponent($0.uuidString + ".jpg") }
+            }
 
             public var taskHeading: String? {
                 if reminderStage == .setting { return "Setting reminder…" }

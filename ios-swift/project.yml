@@ -11,8 +11,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    MARKETING_VERSION: '1.0.0'
-    CURRENT_PROJECT_VERSION: '1'
+    MARKETING_VERSION: '1.0.4'
+    CURRENT_PROJECT_VERSION: '21'
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: '1,2'
 targets:
@@ -68,6 +68,8 @@ targets:
     platform: iOS
     sources:
       - Sources/MaxWidget
+      - Sources/Max/LiveActivity/ReminderWidgetSnapshot.swift
+      - Sources/Max/LiveActivity/ReminderWidgetIntent.swift
       - Sources/Max/Components/MaxLogoView.swift
       - Sources/SharedBrand
     info:
@@ -79,6 +81,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAX_REMINDER_WIDGET"
         PRODUCT_BUNDLE_IDENTIFIER: com.gindausd.max.widget
         CODE_SIGN_ENTITLEMENTS: Configuration/Widget.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
@@ -129,13 +132,20 @@ targets:
     type: application
     platform: macOS
     sources: [Sources/MaxMac, Sources/MaxThoughts]
+    info:
+      path: Configuration/MaxMac-Info.plist
+      properties:
+        CFBundleDisplayName: Max
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: Record thoughts or include your microphone in a meeting recording you start.
+        NSAudioCaptureUsageDescription: Capture audio from a call app you select for meeting notes.
+        NSSpeechRecognitionUsageDescription: Transcribe recordings you choose to make in Max.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gindausd.max.mac
         TARGETED_DEVICE_FAMILY: ''
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Max
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Record thoughts in Max.
+        GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Configuration/MaxMac.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   MaxTests:

@@ -56,23 +56,26 @@ jobs:
           command -v psql || (sudo apt-get update -qq && sudo apt-get install -y postgresql-client)
           node backend/scripts/test-quota.mjs
   ios-build:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     defaults:
       run:
         working-directory: ios-swift
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26
+      - name: Check Apple SDKs
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          if [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 27.1* && -d /Applications/Xcode_27.2.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
           xcodebuild -version
+          xcodebuild -showsdks
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate app and extension project
         run: |
           cp Configuration/Public.example.xcconfig Configuration/Public.xcconfig
-          xcodegen generate
+          bash scripts/generate-project.sh
           git diff --exit-code -- Info.plist Configuration/Max.entitlements Configuration/Widget.entitlements
       - name: Build simulator app and extensions without credentials
         run: |
@@ -91,6 +94,10 @@ jobs:
         run: |
           xcodebuild -project Max.xcodeproj -scheme MaxWatch -configuration Debug \
             -destination 'generic/platform=watchOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Check meeting audio timestamps across pauses
+        run: |
+          swiftc Sources/MaxMac/MeetingAudioTimeline.swift scripts/MeetingAudioTimelineRegression.swift -o "$RUNNER_TEMP/max-meeting-timeline"
+          "$RUNNER_TEMP/max-meeting-timeline"
       - name: Build native Max Mac companion
         run: |
           xcodebuild -project Max.xcodeproj -scheme MaxMac -configuration Debug \
@@ -109,21 +116,88 @@ jobs:
           python3 scripts/verify_bundle.py \
             build/Build/Products/Debug-iphonesimulator/Max.app \
             device-build/Build/Products/Release-iphoneos/Max.app
-      - name: Run native V1 regression tests on simulator
+      - name: Launch Max on iPhone Duo simulator
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          {
+            duo_id=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          duo = next((d["udid"] for d in devices.get("com.apple.CoreSimulator.SimRuntime.iOS-27-1", [])
+                      if d["name"] == "iPhone Duo"), None)
+          if duo is None:
+              sys.exit("The hosted runner has no iPhone Duo with the iOS 27.1 runtime.")
+          print(duo)
+          ')
+            xcrun simctl bootstatus "$duo_id" -b
+            xcrun simctl install "$duo_id" build/Build/Products/Debug-iphonesimulator/Max.app
+            xcrun simctl launch "$duo_id" com.gindausd.max
+          } 2>&1 | tee duo-launch.log
+      - name: Save Duo simulator launch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: duo-simulator-launch
+          path: ios-swift/duo-launch.log
+          if-no-files-found: ignore
+  ios-regressions:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios-swift
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select known-good simulator toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: |
+          cp Configuration/Public.example.xcconfig Configuration/Public.xcconfig
+          bash scripts/generate-project.sh
+      - name: Run native V1 regression tests on iPhone 16 simulator
+        timeout-minutes: 12
         env:
           TEST_RUNNER_MAX_EXPORT_UPDATED_UI: '1'
         run: |
           set -o pipefail
           xcodebuild -project Max.xcodeproj -scheme Max -configuration Debug \
             -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
             -derivedDataPath build -resultBundlePath V1Tests.xcresult \
             CODE_SIGNING_ALLOWED=NO test | tee tests.log
+      - name: Report simulator state after a test interruption
+        if: failure() || cancelled()
+        run: xcrun simctl list devices available
+      - name: Export simulator screenshot attachments
+        if: always()
+        run: |
+          if [ -f V1Tests.xcresult/Info.plist ]; then
+            xcrun xcresulttool export attachments --path V1Tests.xcresult --output-path simulator-screenshots
+          fi
+      - name: Save simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screenshots
+          path: ios-swift/simulator-screenshots
+          if-no-files-found: ignore
       - name: Save native test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ios-test-evidence
-          path: |
-            ios-swift/tests.log
-            ios-swift/V1Tests.xcresult
+          path: ios-swift/tests.log
+          if-no-files-found: ignore
+      - name: Save simulator result bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-results
+          path: ios-swift/V1Tests.xcresult
           if-no-files-found: ignore

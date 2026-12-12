@@ -9,6 +9,7 @@ struct TodayOverview: View {
     @State private var day = StorageService.dayKey()
     @State private var priorities: [DailyPriority] = []
     @State private var reminders: [Reminder] = []
+    @State private var completedReminders: [Reminder] = []
     @State private var priorityText = ""
     @State private var nextEvent: String?
     @State private var calendarNotice = "Connect your calendar to see the next appointment."
@@ -71,19 +72,41 @@ struct TodayOverview: View {
                     }.padding(.vertical, 6)
                 }
             }
+            if !completedReminders.isEmpty {
+                Section("Completed today") {
+                    ForEach(completedReminders) { reminder in
+                        HStack {
+                            Label(reminder.title, systemImage: "checkmark.circle.fill")
+                            Spacer()
+                            Button("Undo") {
+                                Task {
+                                    error = await ReminderActions.undo(reminder, scope: scope)
+                                    reload()
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Undo completion of \(reminder.title)")
+                        }
+                    }
+                }
+            }
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }
         .onAppear { if scope.isEmpty { scope = storage.accountScope }; reload() }
+        .onReceive(NotificationCenter.default.publisher(for: ReminderNotifications.changed)) { _ in reload() }
         .onChange(of: auth.currentUser) { _, _ in reload() }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { _ in reload() }
         .sheet(item: $rescheduling, onDismiss: reload) { reminder in ReminderRescheduleView(reminder: reminder, scope: scope) }
     }
 
     private func reload() {
-        guard storage.accountScope == scope else { priorities = []; reminders = []; nextEvent = nil; calendarNotice = "Your account changed. Reopen Your day."; return }
+        guard storage.accountScope == scope else { priorities = []; reminders = []; completedReminders = []; nextEvent = nil; calendarNotice = "Your account changed. Reopen Your day."; return }
         day = StorageService.dayKey()
         priorities = storage.loadPriorities(day: day)
-        reminders = storage.loadReminders().filter { $0.completedAt == nil }.sorted { $0.fireDate < $1.fireDate }
+        let all = storage.loadReminders()
+        reminders = all.filter { $0.completedAt == nil }.sorted { $0.fireDate < $1.fireDate }
+        completedReminders = all.filter { $0.completedAt.map { Calendar.current.isDateInToday($0) } ?? false }
+            .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
         nextEvent = nil
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { calendarNotice = "Calendar is not connected. Allow access in iPhone Settings to see appointments."; return }
         let store = EKEventStore(), now = Date()

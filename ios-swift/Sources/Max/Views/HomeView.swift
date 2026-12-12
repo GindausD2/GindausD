@@ -15,6 +15,7 @@ struct HomeView: View {
     @ObservedObject private var lifeApproval = LifeMemoryApproval.shared
     @StateObject private var viewModel: HomeViewModel
     @State private var showCompanion: Bool = false
+    @State private var openReminders = false
     @State private var showThoughts = false
     @State private var showThoughtsDock = false
     @State private var recordThoughtRequested = false
@@ -117,10 +118,25 @@ struct HomeView: View {
             .onAppear(perform: restoreConversation)
             .onChange(of: viewModel.conversationState) { _, state in updateLiveActivity(state) }
             .onChange(of: viewModel.streamingText) { _, text in updateLiveActivitySnippet(text) }
+            .onChange(of: playback.isPreparingSpeech) { _, _ in
+                if viewModel.conversationState == .speaking { updateLiveActivity(.speaking) }
+            }
+            .onReceive(playback.$inputLevel.combineLatest(playback.$outputLevel)
+                .throttle(for: .milliseconds(1400), scheduler: RunLoop.main, latest: true)) { levels in
+                    guard !IslandVoiceTurn.shared.isRunning else { return }
+                    if viewModel.conversationState == .listening {
+                        liveActivity.updateVoiceMeter(levels.0, phase: .listening)
+                    } else if playback.isSpeaking && !playback.isPreparingSpeech {
+                        liveActivity.updateVoiceMeter(levels.1, phase: .speaking)
+                    }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .maxStartBriefing)) { _ in
                 showProfile = false
                 UserDefaults.standard.removeObject(forKey: "max.pendingBriefing")
                 viewModel.startMorningBriefing()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .maxOpenReminders)) { _ in
+                openPendingReminders()
             }
             .onReceive(NotificationCenter.default.publisher(for: .maxWidgetActivate)) { _ in
                 handlePendingShortcut()
@@ -216,7 +232,7 @@ struct HomeView: View {
             .sheet(isPresented: $viewModel.showAIPrivacy) {
                 AIPrivacyView(scope: StorageService.shared.accountScope)
             }
-            .sheet(isPresented: $showCompanion) { CompanionView() }
+            .sheet(isPresented: $showCompanion, onDismiss: { openReminders = false }) { CompanionView(openReminders: openReminders) }
             .sheet(isPresented: $showProfile) { CompanionProfileSheet(onClearHistory: viewModel.clearHistory) }
             .sheet(isPresented: $showHistory) {
                 ConversationHistoryView(onNewChat: {
@@ -304,8 +320,16 @@ struct HomeView: View {
             }
     }
 
+    private func openPendingReminders() {
+        guard UserDefaults.standard.bool(forKey: "max.pendingReminders") else { return }
+        UserDefaults.standard.removeObject(forKey: "max.pendingReminders")
+        openReminders = true
+        showCompanion = true
+    }
+
     private func restoreConversation() {
         viewModel.loadMessages()
+        openPendingReminders()
         if scenePhase == .active { liveActivity.startPersistentSession() }
         handlePendingShortcut()
         if UserDefaults.standard.bool(forKey: "max.pendingBriefing") {
@@ -322,18 +346,19 @@ struct HomeView: View {
     }
 
     private func updateLiveActivity(_ state: ConversationState) {
+        guard !IslandVoiceTurn.shared.isRunning else { return }
         switch state {
         case .idle: liveActivity.keepAlive()
         case .listening: liveActivity.start()
         case .thinking: liveActivity.update(phase: .thinking)
-        case .speaking: liveActivity.update(phase: .speaking)
+        case .speaking: liveActivity.update(phase: playback.isPreparingSpeech ? .thinking : .speaking)
         }
     }
 
     private func updateLiveActivitySnippet(_ text: String) {
         let state = viewModel.conversationState
         guard state == .thinking || state == .speaking else { return }
-        liveActivity.update(phase: state == .thinking ? .thinking : .speaking, snippet: text)
+        liveActivity.update(phase: state == .thinking || playback.isPreparingSpeech ? .thinking : .speaking, snippet: text)
     }
 
     private func handlePendingShortcut() {
@@ -1368,6 +1393,9 @@ final class HomeViewModel: ObservableObject {
                 try await capture.startRecording()
                 guard turnID == activationID, storage.accountScope == scope, !Task.isCancelled else { return }
                 conversationState = .listening
+                if UIApplication.shared.applicationState == .active {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                }
             } catch {
                 guard turnID == activationID, storage.accountScope == scope, !(error is CancellationError) else { return }
                 continuousActive = false
@@ -1579,7 +1607,6 @@ final class HomeViewModel: ObservableObject {
             return true
         }
         guard LocalWeatherRequest.recognizes(text) else { return false }
-        let scope = storage.accountScope
         let weatherTurn = UUID()
         turnID = weatherTurn
         conversationState = .thinking
@@ -1627,6 +1654,8 @@ final class HomeViewModel: ObservableObject {
         ) { [weak self] chunk in
             guard let self = self, self.turnID == thisTurn, self.loadedScope == self.storage.accountScope else { return }
             switch chunk {
+            case .mascotMood:
+                break
             case .memoryReferences(let ids):
                 if let index = self.messages.firstIndex(where: { $0.id == streamId }) {
                     let existing = self.messages[index].memoryReferences ?? []

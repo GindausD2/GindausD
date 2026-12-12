@@ -1,0 +1,8 @@
+include:
+  - project.yml
+
+targets:
+  MaxLiveActivity:
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAX_ACTIVITY_EXTENSION MAX_IOS_27_SDK"

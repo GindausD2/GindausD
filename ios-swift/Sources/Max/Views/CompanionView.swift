@@ -1,5 +1,4 @@
 import SwiftUI
-import UserNotifications
 
 /// Local V1 features remain usable before an AI account is connected.
 struct CompanionView: View {
@@ -12,13 +11,17 @@ struct CompanionView: View {
     @State private var reloadGeneration = UUID()
     @State private var places: [PlaceVisit] = []
     @State private var reminders: [Reminder] = []
-    @State private var tab = "Today"
+    @State private var tab: String
     @State private var adding = false
     @State private var notice = ""
     @State private var showNotice = false
     @State private var history = false
     @State private var showCommitments = false
     private let storage = StorageService.shared
+    init(openReminders: Bool = false) {
+        _tab = State(initialValue: openReminders ? "Reminders" : "Today")
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -86,7 +89,6 @@ struct CompanionView: View {
                             guard storage.accountScope == accountScope else { reload(); return }
                             offsets.forEach { index in
                                 let id = reminders[index].id
-                                UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
                                 storage.deleteReminder(id: id)
                             }; reload()
                         }
@@ -106,6 +108,7 @@ struct CompanionView: View {
                 ToolbarItem(placement: .primaryAction) { Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add \(tab == "Today" ? "reminder" : tab.lowercased())") }
             }
             .onAppear { if accountScope.isEmpty { accountScope = storage.accountScope }; reload() }
+            .onReceive(NotificationCenter.default.publisher(for: ReminderNotifications.changed)) { _ in reload() }
             .sheet(isPresented: $adding) { CompanionAddSheet(section: tab == "Today" ? "Reminders" : tab, places: places, accountScope: accountScope) { reload() } }
             .sheet(item: $editing) { SavedMemoryEditor(target: $0, accountScope: accountScope, onSave: reload) }
             .sheet(isPresented: $showMemory) { MemoryView() }

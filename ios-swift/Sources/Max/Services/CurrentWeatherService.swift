@@ -42,6 +42,57 @@ enum CurrentWeatherService {
         }
     }
 
+    enum Period: String { case current, today, tomorrow }
+
+    static func forecast(period: Period, name: String?, savedPlace: PlaceVisit?, requestPermission: Bool) async -> Outcome {
+        let location: CLLocation
+        var calendar = Calendar.current
+        let label: String
+        if let name, !name.isEmpty {
+            guard name.count <= 180 else { return .locationUnavailable }
+            let geocoder = CLGeocoder()
+            do {
+                let results: [CLPlacemark]
+                if let lat = savedPlace?.latitude, let lon = savedPlace?.longitude {
+                    location = CLLocation(latitude: lat, longitude: lon)
+                    results = (try? await geocoder.reverseGeocodeLocation(location)) ?? []
+                } else {
+                    results = try await geocoder.geocodeAddressString(name)
+                    guard results.count == 1, let resolved = results.first?.location else { return .locationUnavailable }
+                    location = resolved
+                }
+                if let zone = results.first?.timeZone { calendar.timeZone = zone }
+                label = results.first?.locality ?? name
+            } catch { return .locationUnavailable }
+        } else {
+            let status = CLLocationManager().authorizationStatus
+            guard requestPermission || status == .authorizedAlways || status == .authorizedWhenInUse,
+                  let current = await deviceLocation() else { return .locationUnavailable }
+            location = current
+            label = "your location"
+        }
+        guard !Task.isCancelled else { return .locationUnavailable }
+        do {
+            let service = WeatherService.shared
+            async let source = weatherCredit(using: service)
+            let weather: String
+            switch period {
+            case .current:
+                let current = try await service.weather(for: location, including: .current)
+                weather = "\(current.temperature.formatted(.measurement(width: .abbreviated, usage: .weather))), \(current.condition.description) in \(label)."
+            case .today, .tomorrow:
+                let days = try await service.weather(for: location, including: .daily)
+                let offset = period == .today ? 0 : 1
+                guard let target = calendar.date(byAdding: .day, value: offset, to: Date()),
+                      let day = days.first(where: { calendar.isDate($0.date, inSameDayAs: target) }) else { return .weatherUnavailable }
+                let low = day.lowTemperature.formatted(.measurement(width: .abbreviated, usage: .weather))
+                let high = day.highTemperature.formatted(.measurement(width: .abbreviated, usage: .weather))
+                weather = "\(period == .today ? "Today" : "Tomorrow") in \(label): \(day.condition.description), high \(high), low \(low)."
+            }
+            return .forecast(weather, try await source)
+        } catch { return .weatherUnavailable }
+    }
+
     private static var lastCredit: WeatherCredit?
 
     private static func weatherCredit(using service: WeatherService) async throws -> WeatherCredit {
