@@ -132,8 +132,26 @@ jobs:
           ')
             xcrun simctl bootstatus "$duo_id" -b
             xcrun simctl install "$duo_id" build/Build/Products/Debug-iphonesimulator/Max.app
-            xcrun simctl launch "$duo_id" com.gindausd.max
+            mkdir -p duo-screenshots
+            xcrun simctl status_bar "$duo_id" override --time '9:41' --dataNetwork wifi \
+              --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 \
+              --batteryState unplugged --batteryLevel 100
+            xcrun simctl launch "$duo_id" com.gindausd.max --duo-home-screenshot
+            sleep 5
+            xcrun simctl io "$duo_id" screenshot --mask black duo-screenshots/Max-iPhone-Duo-Home.png
+            xcrun simctl launch --terminate-running-process "$duo_id" com.gindausd.max --duo-island-screenshot
+            sleep 6
+            xcrun simctl launch "$duo_id" com.apple.Preferences
+            sleep 3
+            xcrun simctl io "$duo_id" screenshot --mask black duo-screenshots/Max-iPhone-Duo-Dynamic-Island.png
           } 2>&1 | tee duo-launch.log
+      - name: Save iPhone Duo screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-duo-screenshots
+          path: ios-swift/duo-screenshots/*.png
+          if-no-files-found: ignore
       - name: Save Duo simulator launch evidence
         if: always()
         uses: actions/upload-artifact@v4

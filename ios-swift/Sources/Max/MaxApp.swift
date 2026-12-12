@@ -27,12 +27,15 @@ struct MaxApp: App {
 
     init() {
         configureAppearance()
+        #if DEBUG && targetEnvironment(simulator)
+        if isCapturingDuoScreenshots { return }
+        #endif
         requestNotificationPermission()
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            contentView
                 .environmentObject(authService)
                 .background(WindowAppearance(style: interfaceStyle)
                     .allowsHitTesting(false).accessibilityHidden(true))
@@ -95,6 +98,35 @@ struct MaxApp: App {
     }
 
     // MARK: - Helpers
+
+    @ViewBuilder
+    private var contentView: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if isCapturingDuoScreenshots {
+            HomeView()
+                .task {
+                    let activity = LiveActivityService.shared
+                    if ProcessInfo.processInfo.arguments.contains("--duo-island-screenshot") {
+                        activity.startPersistentSession()
+                        await activity.showIslandTurn(.listening)
+                    } else {
+                        activity.stopPersistentSession()
+                    }
+                }
+        } else {
+            RootView()
+        }
+        #else
+        RootView()
+        #endif
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var isCapturingDuoScreenshots: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("--duo-home-screenshot") || arguments.contains("--duo-island-screenshot")
+    }
+    #endif
 
     private var interfaceStyle: UIUserInterfaceStyle {
         switch appearance {
