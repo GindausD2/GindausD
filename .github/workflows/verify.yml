@@ -83,6 +83,46 @@ jobs:
           xcodebuild -project Max.xcodeproj -scheme Max -configuration Debug \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee build.log
+      - name: Launch Max on iPhone Duo simulator
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          {
+            duo_id=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          duo = next((d["udid"] for d in devices.get("com.apple.CoreSimulator.SimRuntime.iOS-27-1", [])
+                      if d["name"] == "iPhone Duo"), None)
+          if duo is None:
+              sys.exit("The hosted runner has no iPhone Duo with the iOS 27.1 runtime.")
+          print(duo)
+          ')
+            xcrun simctl bootstatus "$duo_id" -b
+            xcrun simctl install "$duo_id" build/Build/Products/Debug-iphonesimulator/Max.app
+            mkdir -p duo-screenshots
+            xcrun simctl launch "$duo_id" com.gindausd.max --duo-home-screenshot
+            sleep 5
+            xcrun simctl io "$duo_id" screenshot --mask black duo-screenshots/Max-iPhone-Duo-Home.png
+            xcrun simctl launch --terminate-running-process "$duo_id" com.gindausd.max --duo-island-screenshot
+            sleep 6
+            xcrun simctl launch "$duo_id" com.apple.Preferences
+            sleep 3
+            xcrun simctl io "$duo_id" screenshot --mask black duo-screenshots/Max-iPhone-Duo-Dynamic-Island.png
+          } 2>&1 | tee duo-launch.log
+      - name: Save iPhone Duo screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-duo-screenshots
+          path: ios-swift/duo-screenshots/*.png
+          if-no-files-found: ignore
+      - name: Save Duo simulator launch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: duo-simulator-launch
+          path: ios-swift/duo-launch.log
+          if-no-files-found: ignore
       - name: Build unsigned iPhone app and extensions with device SDK
         run: |
           set -o pipefail
@@ -116,49 +156,6 @@ jobs:
           python3 scripts/verify_bundle.py \
             build/Build/Products/Debug-iphonesimulator/Max.app \
             device-build/Build/Products/Release-iphoneos/Max.app
-      - name: Launch Max on iPhone Duo simulator
-        timeout-minutes: 5
-        run: |
-          set -o pipefail
-          {
-            duo_id=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          duo = next((d["udid"] for d in devices.get("com.apple.CoreSimulator.SimRuntime.iOS-27-1", [])
-                      if d["name"] == "iPhone Duo"), None)
-          if duo is None:
-              sys.exit("The hosted runner has no iPhone Duo with the iOS 27.1 runtime.")
-          print(duo)
-          ')
-            xcrun simctl bootstatus "$duo_id" -b
-            xcrun simctl install "$duo_id" build/Build/Products/Debug-iphonesimulator/Max.app
-            mkdir -p duo-screenshots
-            xcrun simctl status_bar "$duo_id" override --time '9:41' --dataNetwork wifi \
-              --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 \
-              --batteryState unplugged --batteryLevel 100
-            xcrun simctl launch "$duo_id" com.gindausd.max --duo-home-screenshot
-            sleep 5
-            xcrun simctl io "$duo_id" screenshot --mask black duo-screenshots/Max-iPhone-Duo-Home.png
-            xcrun simctl launch --terminate-running-process "$duo_id" com.gindausd.max --duo-island-screenshot
-            sleep 6
-            xcrun simctl launch "$duo_id" com.apple.Preferences
-            sleep 3
-            xcrun simctl io "$duo_id" screenshot --mask black duo-screenshots/Max-iPhone-Duo-Dynamic-Island.png
-          } 2>&1 | tee duo-launch.log
-      - name: Save iPhone Duo screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: iphone-duo-screenshots
-          path: ios-swift/duo-screenshots/*.png
-          if-no-files-found: ignore
-      - name: Save Duo simulator launch evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: duo-simulator-launch
-          path: ios-swift/duo-launch.log
-          if-no-files-found: ignore
   ios-regressions:
     runs-on: macos-15
     timeout-minutes: 20
