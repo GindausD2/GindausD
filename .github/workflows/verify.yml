@@ -102,12 +102,12 @@ jobs:
             mkdir -p duo-screenshots
             xcrun simctl launch "$duo_id" com.gindausd.max --duo-home-screenshot
             sleep 5
-            xcrun simctl io "$duo_id" screenshot --mask black duo-screenshots/Max-iPhone-Duo-Home.png
+            xcrun simctl io "$duo_id" screenshot --display=1 --mask black duo-screenshots/Max-iPhone-Duo-Home.png
             xcrun simctl launch --terminate-running-process "$duo_id" com.gindausd.max --duo-island-screenshot
             sleep 6
             xcrun simctl launch "$duo_id" com.apple.Preferences
             sleep 3
-            xcrun simctl io "$duo_id" screenshot --mask black duo-screenshots/Max-iPhone-Duo-Dynamic-Island.png
+            xcrun simctl io "$duo_id" screenshot --display=1 --mask black duo-screenshots/Max-iPhone-Duo-Dynamic-Island.png
           } 2>&1 | tee duo-launch.log
       - name: Save iPhone Duo screenshots
         if: always()
