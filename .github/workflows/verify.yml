@@ -116,14 +116,57 @@ jobs:
           python3 scripts/verify_bundle.py \
             build/Build/Products/Debug-iphonesimulator/Max.app \
             device-build/Build/Products/Release-iphoneos/Max.app
-      - name: Run native V1 regression tests on iPhone Duo simulator
+      - name: Launch Max on iPhone Duo simulator
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          {
+            duo_id=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          duo = next((d["udid"] for d in devices.get("com.apple.CoreSimulator.SimRuntime.iOS-27-1", [])
+                      if d["name"] == "iPhone Duo"), None)
+          if duo is None:
+              sys.exit("The hosted runner has no iPhone Duo with the iOS 27.1 runtime.")
+          print(duo)
+          ')
+            xcrun simctl bootstatus "$duo_id" -b
+            xcrun simctl install "$duo_id" build/Build/Products/Debug-iphonesimulator/Max.app
+            xcrun simctl launch "$duo_id" com.gindausd.max
+          } 2>&1 | tee duo-launch.log
+      - name: Save Duo simulator launch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: duo-simulator-launch
+          path: ios-swift/duo-launch.log
+          if-no-files-found: ignore
+  ios-regressions:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios-swift
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select known-good simulator toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: |
+          cp Configuration/Public.example.xcconfig Configuration/Public.xcconfig
+          bash scripts/generate-project.sh
+      - name: Run native V1 regression tests on iPhone 16 simulator
         timeout-minutes: 12
         env:
           TEST_RUNNER_MAX_EXPORT_UPDATED_UI: '1'
         run: |
           set -o pipefail
           xcodebuild -project Max.xcodeproj -scheme Max -configuration Debug \
-            -destination 'platform=iOS Simulator,name=iPhone Duo,OS=latest' \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
             -derivedDataPath build -resultBundlePath V1Tests.xcresult \
@@ -134,7 +177,7 @@ jobs:
       - name: Export simulator screenshot attachments
         if: always()
         run: |
-          if [ -d V1Tests.xcresult ]; then
+          if [ -f V1Tests.xcresult/Info.plist ]; then
             xcrun xcresulttool export attachments --path V1Tests.xcresult --output-path simulator-screenshots
           fi
       - name: Save simulator screenshots
@@ -149,7 +192,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-test-evidence
-          path: |
-            ios-swift/tests.log
-            ios-swift/V1Tests.xcresult
+          path: ios-swift/tests.log
+          if-no-files-found: ignore
+      - name: Save simulator result bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-results
+          path: ios-swift/V1Tests.xcresult
           if-no-files-found: ignore
