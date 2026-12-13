@@ -65,6 +65,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check Apple SDKs
         run: |
+          if [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 27.1* ]]; then
+            echo "DUO_XCODE_DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+          fi
           if [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 27.1* && -d /Applications/Xcode_27.2.app ]]; then
             sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
           fi
@@ -88,6 +91,10 @@ jobs:
         run: |
           set -o pipefail
           {
+            if [[ -d "${DUO_XCODE_DEVELOPER_DIR:-/Applications/Xcode_27.1.app/Contents/Developer}" ]]; then
+              export DEVELOPER_DIR="${DUO_XCODE_DEVELOPER_DIR:-/Applications/Xcode_27.1.app/Contents/Developer}"
+            fi
+            xcodebuild -version
             duo_id=$(xcrun simctl list devices available --json | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
@@ -98,16 +105,20 @@ jobs:
           print(duo)
           ')
             xcrun simctl bootstatus "$duo_id" -b
+            hub="$(xcode-select -p)/../Applications/DeviceHub.app"
+            if [[ -d "$hub" ]]; then
+              open -a "$hub" --args -CurrentDeviceUDID "$duo_id"
+            fi
             xcrun simctl install "$duo_id" build/Build/Products/Debug-iphonesimulator/Max.app
             mkdir -p duo-screenshots
             xcrun simctl launch "$duo_id" com.gindausd.max --duo-home-screenshot
             sleep 5
-            xcrun simctl io "$duo_id" screenshot --display=1 --mask black duo-screenshots/Max-iPhone-Duo-Home.png
+            xcrun simctl io "$duo_id" screenshot --display=1 duo-screenshots/Max-iPhone-Duo-Home.png
             xcrun simctl launch --terminate-running-process "$duo_id" com.gindausd.max --duo-island-screenshot
             sleep 6
             xcrun simctl launch "$duo_id" com.apple.Preferences
             sleep 3
-            xcrun simctl io "$duo_id" screenshot --display=1 --mask black duo-screenshots/Max-iPhone-Duo-Dynamic-Island.png
+            xcrun simctl io "$duo_id" screenshot --display=1 duo-screenshots/Max-iPhone-Duo-Dynamic-Island.png
           } 2>&1 | tee duo-launch.log
       - name: Save iPhone Duo screenshots
         if: always()
