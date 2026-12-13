@@ -16,7 +16,31 @@ final class IslandVoiceTurn {
     private var awaitingConfirmation: Bool { reminderProposal != nil || calendarProposal != nil }
     private var thoughtAction: String?
     private var thoughtState: MaxActivityAttributes.ContentState.ThoughtCaptureState?
+    private var recentConversation: (scope: String, messages: [Message], expires: Date)?
+    private var pendingCall: (id: UUID, scope: String, target: String, expires: Date)?
     var isRunning: Bool { turn != nil }
+
+    func context(for scope: String, now: Date = .now) -> [Message] {
+        guard let recentConversation else { return [] }
+        guard recentConversation.scope == scope, recentConversation.expires > now else {
+            self.recentConversation = nil
+            return []
+        }
+        return recentConversation.messages
+    }
+
+    func takeCall(id: UUID, scope: String, now: Date = .now) -> String? {
+        guard let pendingCall, pendingCall.id == id, pendingCall.scope == scope,
+              pendingCall.expires > now else { return nil }
+        self.pendingCall = nil
+        return pendingCall.target
+    }
+
+    func endSession() {
+        recentConversation = nil
+        pendingCall = nil
+        cancel()
+    }
 
     struct Notice: LocalizedError {
         let text: String
@@ -55,7 +79,7 @@ final class IslandVoiceTurn {
     func activate(screen: Data? = nil) async throws {
         if turn != nil {
             // A second deliberate activation cancels, never starts another recording.
-            cancel()
+            endSession()
             return
         }
         wasInterrupted = false
@@ -91,6 +115,17 @@ final class IslandVoiceTurn {
 
     private static func commandWords(_ text: String) -> String {
         text.lowercased().split(whereSeparator: { !$0.isLetter }).joined(separator: " ")
+    }
+
+    static func callTarget(in text: String) -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let prefix = text.range(of: #"^(?:(?:hey\s+)?max[,\s]+)?(?:(?:can|could|would)\s+you\s+|please\s+)?call\s+"#,
+                                      options: [.caseInsensitive, .regularExpression]) else { return nil }
+        let target = text[prefix.upperBound...].replacingOccurrences(of: #"[,\s]+please[.!?]*$|[.!?]+$"#, with: "",
+                                                                       options: [.caseInsensitive, .regularExpression])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty, target.count <= 120 else { return nil }
+        return target
     }
 
     func prepareReminder(input: [String: Any], scope: String) -> String {
@@ -132,6 +167,14 @@ final class IslandVoiceTurn {
         }
         if screen == nil, let alarm = IslandAlarmRequest.parse(question) {
             return await alarm.execute(scope: scope)
+        }
+        if screen == nil, let target = Self.callTarget(in: question) {
+            let id = UUID()
+            pendingCall = (id, scope, target, Date().addingTimeInterval(120))
+            var card = ToolCard(kind: .call, line1: "Call \(target)", line2: "Review in Max", iconName: "phone.fill")
+            card.callRequestID = id
+            LiveActivityService.shared.showToolCard(card)
+            return "I can help call \(target). Tap Call to review."
         }
         if screen == nil, let destination = ToolsService.navigationDestination(in: question) {
             return await ToolsService.shared.navigationReply(to: destination)
@@ -175,10 +218,10 @@ final class IslandVoiceTurn {
                 throw ForegroundNeeded()
             }
             ownsAudio = true
-            var history: [Message] = []
+            var history = screen == nil ? context(for: scope) : []
             var lastReply = ""
-            for index in 0..<(screen == nil ? 5 : 1) {
-                if index == 4 && !awaitingConfirmation { break }
+            for index in 0..<(screen == nil ? 7 : 1) {
+                if index == 6 && !awaitingConfirmation { break }
                 try check()
                 try await voice.startRecording(localOnly: false, island: true)
                 try check()
@@ -193,7 +236,11 @@ final class IslandVoiceTurn {
                     if index == 0 { throw Notice("I didn’t catch that. Tap the Max logo to try again.") }
                     break
                 }
-                if Self.endsConversation(question) { break }
+                if Self.endsConversation(question) {
+                    recentConversation = nil
+                    pendingCall = nil
+                    break
+                }
                 if screen == nil && Self.requestsThought(question) {
                     await activity.showIslandTurn(.thinking, clearCard: true)
                     try await captureThought(scope: scope, voice: voice, activity: activity, check: check)
@@ -207,6 +254,10 @@ final class IslandVoiceTurn {
                 lastReply = reply
                 history.append(Message(role: "user", content: question))
                 history.append(Message(role: "assistant", content: reply))
+                if screen == nil {
+                    history = Array(history.suffix(12))
+                    recentConversation = (scope, history, Date().addingTimeInterval(300))
+                }
 
                 let settings = StorageService.shared.loadSettings()
                 guard settings.voiceEnabled || awaitingConfirmation else { break }

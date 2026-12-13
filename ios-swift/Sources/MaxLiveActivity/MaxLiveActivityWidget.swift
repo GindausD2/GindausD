@@ -33,6 +33,14 @@ struct MaxLiveActivityWidget: Widget {
                     HStack(spacing: 8) {
                         IslandVoiceIndicator(state: context.state)
                         if context.state.isVoiceSession == true { StopMaxVoiceButton() }
+                        if context.state.thought == nil, context.state.camera == nil,
+                           let url = URL(string: "maxapp://type") {
+                            Link(destination: url) {
+                                Image(systemName: "keyboard")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(minWidth: 34, minHeight: 34)
+                            }.accessibilityLabel("Type to Max")
+                        }
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -211,6 +219,14 @@ private struct IslandDetails: View {
                                 .background(glacier.opacity(0.2), in: Capsule())
                         }.foregroundStyle(glacier)
                     }
+                }
+                if let id = card.callRequestID, let url = URL(string: "maxapp://call/\(id.uuidString)") {
+                    Link(destination: url) {
+                        Label("Call", systemImage: "phone.fill")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(glacier.opacity(0.2), in: Capsule())
+                    }.foregroundStyle(glacier)
                 }
                 let now = Date()
                 if let end = card.countdownUntil, end > now {

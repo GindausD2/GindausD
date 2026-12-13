@@ -51,6 +51,15 @@ final class IslandQuestionTests: XCTestCase {
         XCTAssertNil(ToolsService.navigationDestination(in: "Can you take me to dinner in this story?"))
     }
 
+    @MainActor
+    func testDirectCallRequestPreservesContactAndLeavesRemindersAlone() {
+        XCTAssertEqual(IslandVoiceTurn.callTarget(in: "Max, can you call G?"), "G")
+        XCTAssertEqual(IslandVoiceTurn.callTarget(in: "Please call +234 800 123 4567."), "+234 800 123 4567")
+        XCTAssertEqual(IslandVoiceTurn.callTarget(in: "Call Justin, please."), "Justin")
+        XCTAssertNil(IslandVoiceTurn.callTarget(in: "Can you remind me to call G?"))
+        XCTAssertNil(IslandVoiceTurn.callTarget(in: "Did you call G?"))
+    }
+
     func testIslandTimerUsesSpokenDuration() {
         let now = Date(timeIntervalSince1970: 1000)
         XCTAssertEqual(IslandAlarmRequest.parse("Max, set a timer for five minutes.", now: now),

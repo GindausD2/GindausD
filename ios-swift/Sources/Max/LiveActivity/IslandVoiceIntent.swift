@@ -37,7 +37,7 @@ struct EndMaxVoiceIntent: AudioRecordingIntent, LiveActivityIntent {
         #if MAX_ACTIVITY_EXTENSION
         throw NSError(domain: "Max.Island", code: 1, userInfo: [NSLocalizedDescriptionKey: "Open Max to end this conversation."])
         #else
-        IslandVoiceTurn.shared.cancel()
+        IslandVoiceTurn.shared.endSession()
         #endif
         return .result()
     }

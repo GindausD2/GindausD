@@ -45,6 +45,10 @@ struct MaxApp: App {
                     switch url.host {
                     case "listen":
                         MaxShortcutRequest.enqueue(.voice)
+                    case "type":
+                        MaxShortcutRequest.enqueue(.type)
+                    case "call":
+                        if let id = UUID(uuidString: url.lastPathComponent) { MaxShortcutRequest.enqueue(.call(id)) }
                     case "reminders":
                         UserDefaults.standard.set(true, forKey: "max.pendingReminders")
                         NotificationCenter.default.post(name: .maxOpenReminders, object: nil)

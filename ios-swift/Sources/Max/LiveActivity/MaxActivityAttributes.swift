@@ -166,6 +166,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
             public var reminderStage: ReminderStage?
             public var navigationPreview: UUID? = nil
             public var navigationURL: URL? = nil
+            public var callRequestID: UUID? = nil
             public var routeSummary: String?
             public var attributionURL: URL?
             public var countdownUntil: Date?

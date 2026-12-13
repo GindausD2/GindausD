@@ -440,51 +440,62 @@ final class ToolsService {
     }
 
     private func makeCall(input: [String: Any]) async -> String {
-        let contactName = input["contactName"] as? String
-        var rawNumber   = input["phoneNumber"]  as? String
-
-        // If no number given, look it up from Contacts by name
-        if (rawNumber == nil || rawNumber!.isEmpty), let name = contactName {
-            rawNumber = await lookupPhoneNumber(for: name)
-            if rawNumber == nil {
-                return encodeResult(["error": "Could not find a phone number for \(name) in Contacts"])
-            }
-        }
-
-        guard let rawNumber, !rawNumber.isEmpty else {
+        let target = [input["phoneNumber"] as? String, input["contactName"] as? String]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        guard let target else {
             return encodeResult(["error": "Provide either phoneNumber or contactName"])
         }
-
-        let digits = rawNumber.filter(\.isNumber)
-        guard !digits.isEmpty else {
-            return encodeResult(["error": "Invalid phone number"])
+        do {
+            try await openPhonePrompt(target: target, scope: StorageService.shared.accountScope)
+            return encodeResult(["success": true, "message": "Opened the iPhone call prompt. The call requires the user's confirmation."])
+        } catch {
+            return encodeResult(["error": error.localizedDescription])
         }
-
-        let displayName = contactName ?? rawNumber
-        await openURL("tel://\(digits)")
-
-        await MainActor.run {
-            LiveActivityService.shared.showToolCard(ToolCard(
-                kind: .call,
-                line1: displayName,
-                line2: "Calling…",
-                iconName: "phone.fill"
-            ))
-        }
-
-        return encodeResult(["success": true, "message": "Calling \(displayName)…"])
     }
 
-    private func lookupPhoneNumber(for name: String) async -> String? {
+    func openPhonePrompt(target: String, scope: String) async throws {
+        func checkScope() throws {
+            try Task.checkCancellation()
+            guard StorageService.shared.accountScope == scope else {
+                throw IslandVoiceTurn.Notice("Your Max account changed. Please try again.")
+            }
+        }
+        try checkScope()
+        let number = try await resolvePhoneNumber(target)
+        try checkScope()
+        guard let url = URL(string: "tel:\(number)"), await UIApplication.shared.open(url) else {
+            throw IslandVoiceTurn.Notice("This device couldn’t open the phone call prompt.")
+        }
+    }
+
+    private static func dialableNumber(_ number: String) -> String? {
+        let number = number.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = CharacterSet(charactersIn: "0123456789")
+        let separators = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-()."))
+        let withoutPrefix = number.hasPrefix("+") ? String(number.dropFirst()) : number
+        guard withoutPrefix.unicodeScalars.allSatisfy({ digits.contains($0) || separators.contains($0) }) else { return nil }
+        let compact = withoutPrefix.components(separatedBy: separators).joined()
+        guard !compact.isEmpty, compact.count <= 15 else { return nil }
+        return number.hasPrefix("+") ? "+\(compact)" : compact
+    }
+
+    private func resolvePhoneNumber(_ target: String) async throws -> String {
+        if let number = Self.dialableNumber(target) { return number }
         let store = CNContactStore()
-        let granted = (try? await store.requestAccess(for: .contacts)) ?? false
-        guard granted else { return nil }
-
-        let pred = CNContact.predicateForContacts(matchingName: name)
+        guard (try? await store.requestAccess(for: .contacts)) == true else {
+            throw IslandVoiceTurn.Notice("Allow Contacts access in Settings or tell Max the phone number.")
+        }
+        let pred = CNContact.predicateForContacts(matchingName: target)
         let keys = [CNContactPhoneNumbersKey] as [CNKeyDescriptor]
-        let contacts = (try? store.unifiedContacts(matching: pred, keysToFetch: keys)) ?? []
-
-        return contacts.first?.phoneNumbers.first?.value.stringValue
+        let contacts = try store.unifiedContacts(matching: pred, keysToFetch: keys)
+        let numbers = Set(contacts.flatMap(\.phoneNumbers).compactMap { Self.dialableNumber($0.value.stringValue) })
+        guard let number = numbers.first else {
+            throw IslandVoiceTurn.Notice("I couldn’t find a phone number for \(target). Try the full name or phone number.")
+        }
+        guard numbers.count == 1 else {
+            throw IslandVoiceTurn.Notice("I found more than one number for \(target). Tell Max the specific phone number.")
+        }
+        return number
     }
 
     // MARK: - New Tools

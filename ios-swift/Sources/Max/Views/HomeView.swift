@@ -39,6 +39,7 @@ struct HomeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var islandNotice: String?
+    @State private var islandCallError: String?
     @State private var showHistory: Bool = false
     @State private var showCamera = false
     @State private var showImageSources = false
@@ -113,6 +114,28 @@ struct HomeView: View {
                 set: { if !$0 { quickSaveMessage = nil } }
             )) {
                 Button("OK", role: .cancel) { quickSaveMessage = nil }
+            }
+            .alert("Review phone call", isPresented: Binding(
+                get: { viewModel.phoneCallTarget != nil }, set: { if !$0 { viewModel.phoneCallTarget = nil } }
+            ), presenting: viewModel.phoneCallTarget) { target in
+                Button("Call") {
+                    viewModel.phoneCallTarget = nil
+                    let scope = StorageService.shared.accountScope
+                    Task { @MainActor in
+                        do { try await ToolsService.shared.openPhonePrompt(target: target, scope: scope) }
+                        catch { if StorageService.shared.accountScope == scope { islandCallError = error.localizedDescription } }
+                    }
+                }
+                Button("Cancel", role: .cancel) { viewModel.phoneCallTarget = nil }
+            } message: { target in
+                Text("Open the iPhone call prompt for \(target)?")
+            }
+            .alert("Couldn’t open the phone call", isPresented: Binding(
+                get: { islandCallError != nil }, set: { if !$0 { islandCallError = nil } }
+            )) {
+                Button("OK", role: .cancel) { islandCallError = nil }
+            } message: {
+                Text(islandCallError ?? "Try again in Max.")
             }
             .sheet(isPresented: $showReport) { SupportContactView(reporting: true) }
             .onAppear(perform: restoreConversation)
@@ -214,6 +237,8 @@ struct HomeView: View {
                 pendingImage = nil
                 isTyping = false
                 composerFocused = false
+                viewModel.phoneCallTarget = nil
+                islandCallError = nil
                 viewModel.endConversation()
                 viewModel.loadMessages()
             }
@@ -379,6 +404,21 @@ struct HomeView: View {
             return
         }
         showVisualIntelligence = false
+        if action == .type {
+            IslandVoiceTurn.shared.cancel()
+            openTextEntry()
+            viewModel.continueFromIsland()
+            return
+        }
+        if case .call(let id) = action {
+            IslandVoiceTurn.shared.cancel()
+            if let target = IslandVoiceTurn.shared.takeCall(id: id, scope: StorageService.shared.accountScope) {
+                viewModel.phoneCallTarget = target
+            } else {
+                islandCallError = "This call request expired. Ask Max to call again."
+            }
+            return
+        }
         let result = liveActivity.startPersistentSession()
         if action == .saveThought {
             openThoughtRecording()
@@ -993,6 +1033,7 @@ private struct WeatherCreditLink: View {
 @MainActor
 final class HomeViewModel: ObservableObject {
     @Published var messages: [Message] = []
+    @Published var phoneCallTarget: String?
     @Published var inputText: String = ""
     @Published var conversationState: ConversationState = .idle
     @Published var streamingText: String = ""
@@ -1087,8 +1128,15 @@ final class HomeViewModel: ObservableObject {
         return conversationState == .idle && !startingVoice && !isTranscribing ? "Tap to hear Max. Voice options are also in Conversation actions." : ""
     }
 
+    private var islandHandoffAt: Date?
+
+    func continueFromIsland() {
+        islandHandoffAt = IslandVoiceTurn.shared.context(for: storage.accountScope).isEmpty ? nil : .now
+    }
+
     func loadMessages() {
         if loadedScope != storage.accountScope {
+            islandHandoffAt = nil
             connectedRequest = nil
             relatedOffer = nil
             lastMemoryOffer = nil
@@ -1106,6 +1154,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     func clearHistory() {
+        islandHandoffAt = nil
         endConversation()
         storage.clearMessages()
         messages = []
@@ -1124,6 +1173,7 @@ final class HomeViewModel: ObservableObject {
         guard loadedScope == scope, storage.accountScope == scope,
               let selected = storage.loadConversations().first(where: { $0.id == id }) else { return false }
         endConversation()
+        islandHandoffAt = nil
         archiveCurrentConversation()
         inputText = ""
         prefersTextReplyForDraft = false
@@ -1280,6 +1330,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     func endConversation() {
+        phoneCallTarget = nil
         capturingThought = false
         thoughtDraft = nil
         commitmentReview = nil
@@ -1513,7 +1564,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     private func isLocalRequest(_ text: String) -> Bool {
-        ConnectedMemoryEngine.isRequest(text) || savedThoughtText(text) != nil
+        IslandVoiceTurn.callTarget(in: text) != nil || ConnectedMemoryEngine.isRequest(text) || savedThoughtText(text) != nil
             || CommitmentCommand.draft(text) != nil || LocalWeatherRequest.recognizes(text)
             || storage.projectResumeAnswer(messages: messages + [Message(role: "user", content: text)]) != nil
             || storage.answerKnownFact(text) != nil
@@ -1568,6 +1619,11 @@ final class HomeViewModel: ObservableObject {
 
     private func respondToLocalRequest(_ text: String, allowSpeech: Bool) -> Bool {
         guard let index = messages.indices.last, messages[index].role == "user" else { return false }
+        if let target = IslandVoiceTurn.callTarget(in: text) {
+            appendPrivateMemoryReply(Message(role: "assistant", content: "I can help call \(target). Review the call to continue."), userIndex: index)
+            phoneCallTarget = target
+            return true
+        }
         let scope = storage.accountScope
         if let thought = savedThoughtText(text) {
             let answer: String
@@ -1644,7 +1700,14 @@ final class HomeViewModel: ObservableObject {
         var fullText = ""
 
         // Keep the last 40 messages (20 exchanges) to stay within token limits
-        let history = messages.filter { $0.id != streamId && $0.isPrivateRecall != true && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let appHistory = messages.filter { $0.id != streamId && $0.isPrivateRecall != true && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let history: [Message]
+        if let islandHandoffAt {
+            let voiceHistory = IslandVoiceTurn.shared.context(for: storage.accountScope)
+            history = voiceHistory.isEmpty ? appHistory : voiceHistory + appHistory.filter { $0.timestamp >= islandHandoffAt }
+        } else {
+            history = appHistory
+        }
         var trimmed = history.count > 40 ? Array(history.suffix(40)) : history
         if let index = trimmed.lastIndex(where: { $0.role == "user" }) { trimmed[index].content = userText }
 
