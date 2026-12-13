@@ -661,20 +661,18 @@ struct HomeView: View {
                     .padding(.horizontal, 12)
                     .accessibilityLabel("Live transcription")
                 }
-            } else if !isTyping {
-                Text(viewModel.inputText.isEmpty ? "Tap to hear Max · Hold for voice options" : "Draft ready · use + to edit")
+            } else if !isTyping && !composerFocused {
+                Text("Tap the orb to talk")
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            if isTyping && !voiceTurnActive {
-                textComposer
-            } else {
+            if voiceTurnActive || (!isTyping && !composerFocused) {
                 orbDock
                 if viewModel.conversationState == .idle, let account = authService.currentUser?.storageScope {
                     NextUpCard(account: account)
                 }
             }
-            if !voiceTurnActive && !isTyping { homeCaptureShortcuts }
+            if !voiceTurnActive { textComposer }
         }
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: viewModel.conversationState)
@@ -720,7 +718,8 @@ struct HomeView: View {
 
     private var orbButton: some View {
         Button(action: viewModel.handleOrbTap) {
-            OrbView(state: viewModel.orbState(isPlayingSpeech: playback.isSpeaking && !playback.isPreparingSpeech), size: 64)
+            OrbView(state: viewModel.orbState(isPlayingSpeech: playback.isSpeaking && !playback.isPreparingSpeech),
+                    size: voiceTurnActive || dynamicTypeSize.isAccessibilitySize ? 64 : 84)
                 .contentShape(Circle())
         }
         .accessibilityLabel(viewModel.orbAccessibilityLabel)
@@ -772,6 +771,14 @@ struct HomeView: View {
                 showEmailBrief = true
             }
             Button("Save a thought", systemImage: "mic.badge.plus", action: openThoughtRecording)
+            if #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac {
+                Button("Alarms", systemImage: "alarm") {
+                    viewModel.endConversation()
+                    composerFocused = false
+                    showAlarms = true
+                }
+                .disabled(thoughtScope == nil)
+            }
             Button("Dictate a memory", systemImage: "brain") { viewModel.startThoughtCapture() }
             Button("Project Resume", systemImage: "arrow.uturn.right") {
                 viewModel.endConversation()
@@ -797,20 +804,26 @@ struct HomeView: View {
     }
 
     private var textComposer: some View {
-        VStack(spacing: 8) {
+        let editing = composerFocused || isTyping
+        let canSend = (!viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImage != nil)
+            && viewModel.conversationState == .idle && !viewModel.isTranscribing
+        return VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Button {
-                    composerFocused = false
-                    isTyping = false
+                    if editing {
+                        composerFocused = false
+                        isTyping = false
+                    } else {
+                        openTextEntry()
+                    }
                 } label: {
-                    Image(systemName: "chevron.down")
+                    Image(systemName: editing ? "chevron.down" : "keyboard")
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(editing ? Color.secondary : Color(hex: "#315E73"))
                         .frame(width: 44, height: 44)
                 }
-                .accessibilityLabel("Return to orb")
-                .accessibilityHint("Keep your draft and hide text entry")
-                TextField("Write a message…", text: $viewModel.inputText, axis: .vertical)
+                .accessibilityLabel(editing ? "Hide keyboard" : "Type to Max")
+                TextField("Message Max", text: $viewModel.inputText, axis: .vertical)
                     .font(.body)
                     .lineLimit(1...4)
                     .fixedSize(horizontal: false, vertical: true)
@@ -819,16 +832,15 @@ struct HomeView: View {
                     .onSubmit { sendDraft() }
                     .disabled(viewModel.conversationState != .idle || viewModel.isTranscribing)
                     .accessibilityLabel("Message Max")
-                if !viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && viewModel.conversationState == .idle {
-                    Button { sendDraft() } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(Color(hex: "#315E73"), in: Circle())
-                    }
-                    .disabled(viewModel.isTranscribing)
-                    .accessibilityLabel("Send message")
+                Button { sendDraft() } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(canSend ? Color.white : Color.secondary.opacity(0.5))
+                        .frame(width: 44, height: 44)
+                        .background(canSend ? Color(hex: "#315E73") : Color.secondary.opacity(0.08), in: Circle())
                 }
+                .disabled(!canSend)
+                .accessibilityLabel("Send message")
             }
             if viewModel.prefersTextReplyForDraft {
                 HStack(spacing: 16) {
@@ -847,7 +859,7 @@ struct HomeView: View {
         }
         .padding(.leading, 4)
         .padding(.trailing, 10)
-        .padding(.vertical, 10)
+        .padding(.vertical, 5)
         .glassCard(cornerRadius: 34, depth: .regular)
     }
 
@@ -856,27 +868,6 @@ struct HomeView: View {
         composerFocused = false
         recordThoughtRequested = true
         if !showThoughtsDock { showThoughts = true }
-    }
-
-    private var homeCaptureShortcuts: some View {
-        HStack(spacing: 16) {
-            Button(action: openThoughtRecording) {
-                Label("Record", systemImage: "waveform").frame(minHeight: 44)
-            }
-            .accessibilityLabel("Record a thought")
-            if #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac {
-                Button {
-                    viewModel.endConversation()
-                    composerFocused = false
-                    showAlarms = true
-                } label: {
-                    Label("Alarms", systemImage: "alarm").frame(minHeight: 44)
-                }
-            }
-        }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(.secondary)
-        .disabled(thoughtScope == nil)
     }
 
     private func openTextEntry() {
