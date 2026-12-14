@@ -1,6 +1,8 @@
 import SwiftUI
 import PhotosUI
 import Combine
+import Contacts
+import ContactsUI
 import UIKit
 import WidgetKit
 
@@ -21,8 +23,11 @@ struct HomeView: View {
     @State private var recordThoughtRequested = false
     @State private var showAlarms = false
     @State private var quickSaveKind: VisualSaveKind?
+    @State private var quickNoteTitle: String?
     @State private var quickSaveMessage: String?
     @State private var pendingSaveConfirmation: String?
+    @State private var showContactPicker = false
+    @State private var selectedPhone: (number: String, scope: String)?
     @ObservedObject private var thoughtStore = ThoughtStore.shared
 
     private var thoughtScope: String? { authService.currentUser?.id?.lowercased() }
@@ -97,6 +102,7 @@ struct HomeView: View {
                 thoughtStore.open(scope: current)
                 if previous != current {
                     quickSaveKind = nil
+                    quickNoteTitle = nil
                     quickSaveMessage = nil
                     pendingSaveConfirmation = nil
                     showAlarms = false
@@ -106,8 +112,22 @@ struct HomeView: View {
             .sheet(item: $quickSaveKind, onDismiss: {
                 quickSaveMessage = pendingSaveConfirmation
                 pendingSaveConfirmation = nil
+                quickNoteTitle = nil
             }) { kind in
-                VisualSaveView(kind: kind, text: "", account: StorageService.shared.accountScope) { pendingSaveConfirmation = $0 }
+                VisualSaveView(kind: kind, text: "", account: StorageService.shared.accountScope,
+                               noteTitle: quickNoteTitle) { pendingSaveConfirmation = $0 }
+            }
+            .sheet(isPresented: $showContactPicker, onDismiss: {
+                if let selectedPhone, selectedPhone.scope == StorageService.shared.accountScope {
+                    viewModel.phoneCallTarget = selectedPhone.number
+                }
+                selectedPhone = nil
+            }) {
+                let scope = StorageService.shared.accountScope
+                MaxPhoneNumberPicker { number in
+                    if let number, StorageService.shared.accountScope == scope { selectedPhone = (number, scope) }
+                    showContactPicker = false
+                }
             }
             .alert(quickSaveMessage ?? "", isPresented: Binding(
                 get: { quickSaveMessage != nil },
@@ -237,6 +257,8 @@ struct HomeView: View {
                 pendingImage = nil
                 isTyping = false
                 composerFocused = false
+                selectedPhone = nil
+                showContactPicker = false
                 viewModel.phoneCallTarget = nil
                 islandCallError = nil
                 viewModel.endConversation()
@@ -474,19 +496,7 @@ struct HomeView: View {
 
     private var topBar: some View {
         HStack {
-            Button {
-                pendingImage = nil
-                showProfile = false
-                isTyping = false
-                composerFocused = false
-                viewModel.startNewChat()
-            } label: {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 18, weight: .regular))
-                    .frame(width: 44, height: 44)
-                    .glassCard(cornerRadius: 22, interactive: true)
-            }
-            .accessibilityLabel("New conversation")
+            pencilMenu
 
             Spacer()
             MaxJourneyLogo(width: 44)
@@ -506,6 +516,82 @@ struct HomeView: View {
         .padding(.horizontal, 22)
         .padding(.top, 10)
         .padding(.bottom, 8)
+    }
+
+    private var pencilMenu: some View {
+        Menu {
+            Button("Family & Friends", systemImage: "person.2") {
+                viewModel.endConversation()
+                composerFocused = false
+                showContactPicker = true
+            }
+            Button("Record", systemImage: "waveform", action: openThoughtRecording)
+            alarmMenuButton
+            Button("Daily Reflection", systemImage: "moon.circle") {
+                viewModel.endConversation()
+                composerFocused = false
+                quickNoteTitle = "Daily Reflection"
+                quickSaveKind = .note
+            }
+            Button("Report a response", systemImage: "flag", action: openReport)
+            Button("Attach a photo", systemImage: "photo") { showImageSources = true }
+            Button("Project Resume", systemImage: "arrow.uturn.right", action: openProjectResume)
+            Button("Save a thought", systemImage: "mic.badge.plus") { openPromptDraft("Remember this: ") }
+            Button("Email Brief", systemImage: "envelope", action: openEmailBrief)
+            Menu("Rides, flights and food", systemImage: "airplane") {
+                Button("Plan a ride", systemImage: "car") { openPromptDraft("Help me plan a ride from ") }
+                Button("Plan a flight", systemImage: "airplane") { openPromptDraft("Help me plan a flight from ") }
+                Button("Find food nearby", systemImage: "fork.knife") { openPromptDraft("Suggest places to eat near ") }
+            }
+            Button("Conversation history", systemImage: "clock.arrow.circlepath", action: openHistory)
+            Button("New Chat", systemImage: "square.and.pencil", action: startNewChat)
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .font(.system(size: 18, weight: .regular))
+                .frame(width: 44, height: 44)
+                .glassCard(cornerRadius: 22, interactive: true)
+        }
+        .accessibilityLabel("Quick actions")
+        .accessibilityHint("Opens the pencil menu")
+    }
+
+    private func startNewChat() {
+        pendingImage = nil
+        showProfile = false
+        isTyping = false
+        composerFocused = false
+        viewModel.startNewChat()
+    }
+
+    private func openHistory() {
+        viewModel.endConversation()
+        composerFocused = false
+        showHistory = true
+    }
+
+    private func openEmailBrief() {
+        viewModel.endConversation()
+        composerFocused = false
+        showEmailBrief = true
+    }
+
+    private func openProjectResume() {
+        viewModel.endConversation()
+        composerFocused = false
+        showProjectResume = true
+    }
+
+    private func openReport() {
+        viewModel.endConversation()
+        composerFocused = false
+        showReport = true
+    }
+
+    private func openPromptDraft(_ prompt: String) {
+        openTextEntry()
+        if viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            viewModel.inputText = prompt
+        }
     }
 
     // MARK: - Transcript
@@ -737,21 +823,24 @@ struct HomeView: View {
         }
     }
 
+    @ViewBuilder private var alarmMenuButton: some View {
+        if #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac {
+            Button("Alarms", systemImage: "alarm") {
+                viewModel.endConversation()
+                composerFocused = false
+                showAlarms = true
+            }
+            .disabled(thoughtScope == nil)
+        }
+    }
+
     private var conversationActions: some View {
         Menu {
             Section("Conversation") {
                 Button("Type a message", systemImage: "keyboard", action: openTextEntry)
                 if !voiceTurnActive { voiceActions }
-                Button("New conversation", systemImage: "square.and.pencil") {
-                    pendingImage = nil
-                    composerFocused = false
-                    isTyping = false
-                    viewModel.startNewChat()
-                }
-                Button("Conversation history", systemImage: "clock.arrow.circlepath") {
-                    viewModel.endConversation()
-                    showHistory = true
-                }
+                Button("New conversation", systemImage: "square.and.pencil", action: startNewChat)
+                Button("Conversation history", systemImage: "clock.arrow.circlepath", action: openHistory)
             }
             Section("Your day") {
                 Button("Plan your day", systemImage: "square.grid.2x2") {
@@ -759,19 +848,8 @@ struct HomeView: View {
                     showCompanion = true
                 }
                 Button("Morning briefing", systemImage: "sun.horizon") { viewModel.startMorningBriefing() }
-                if #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac {
-                    Button("Alarms", systemImage: "alarm") {
-                        viewModel.endConversation()
-                        composerFocused = false
-                        showAlarms = true
-                    }
-                    .disabled(thoughtScope == nil)
-                }
-                Button("Email Brief", systemImage: "envelope") {
-                    viewModel.endConversation()
-                    composerFocused = false
-                    showEmailBrief = true
-                }
+                alarmMenuButton
+                Button("Email Brief", systemImage: "envelope", action: openEmailBrief)
             }
             Section("Capture and remember") {
                 Button("Save a thought", systemImage: "mic.badge.plus", action: openThoughtRecording)
@@ -785,23 +863,17 @@ struct HomeView: View {
                         Button(kind.title) {
                             viewModel.endConversation()
                             composerFocused = false
+                            quickNoteTitle = nil
                             quickSaveKind = kind
                         }
                     }
                 }
-                Button("Project Resume", systemImage: "arrow.uturn.right") {
-                    viewModel.endConversation()
-                    composerFocused = false
-                    showProjectResume = true
-                }
+                Button("Project Resume", systemImage: "arrow.uturn.right", action: openProjectResume)
             }
             Section("Photos and support") {
                 Button("Visual Intelligence", systemImage: "viewfinder", action: openVisualIntelligence)
                 Button("Attach a photo", systemImage: "photo") { showImageSources = true }
-                Button("Report a response", systemImage: "flag") {
-                    viewModel.endConversation()
-                    showReport = true
-                }
+                Button("Report a response", systemImage: "flag", action: openReport)
             }
         } label: {
             Image(systemName: "plus")
@@ -1008,6 +1080,36 @@ struct HomeView: View {
                 .strokeBorder(Color.white.opacity(0.5), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+    }
+}
+
+private struct MaxPhoneNumberPicker: UIViewControllerRepresentable {
+    let onSelection: (String?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onSelection: onSelection) }
+
+    func makeUIViewController(context: Context) -> CNContactPickerViewController {
+        let picker = CNContactPickerViewController()
+        picker.delegate = context.coordinator
+        picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
+        picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
+        picker.predicateForSelectionOfProperty = NSPredicate(format: "key == %@", CNContactPhoneNumbersKey)
+        return picker
+    }
+
+    func updateUIViewController(_ controller: CNContactPickerViewController, context: Context) {}
+
+    @MainActor
+    final class Coordinator: NSObject, CNContactPickerDelegate {
+        let onSelection: (String?) -> Void
+
+        init(onSelection: @escaping (String?) -> Void) { self.onSelection = onSelection }
+
+        func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
+            onSelection((property.value as? CNPhoneNumber)?.stringValue)
+        }
+
+        func contactPickerDidCancel(_ picker: CNContactPickerViewController) { onSelection(nil) }
     }
 }
 
