@@ -16,6 +16,15 @@ struct VisualIntelligenceView: View {
             case .translateSpeech: return "Speech"
             }
         }
+
+        var symbol: String {
+            switch self {
+            case .identify: "viewfinder"
+            case .readText: "text.viewfinder"
+            case .translatePhoto: "character.bubble"
+            case .translateSpeech: "waveform"
+            }
+        }
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -157,18 +166,42 @@ struct VisualIntelligenceView: View {
     }
 
     private var cameraHeader: some View {
-        HStack(spacing: 12) {
-            Picker("Mode", selection: $mode) {
-                ForEach(Mode.allCases, id: \.self) { Text($0.label).tag($0) }
+        HStack(spacing: 8) {
+            Menu {
+                Picker("Mode", selection: $mode) {
+                    ForEach(Mode.allCases, id: \.self) { option in
+                        Label(option.label, systemImage: option.symbol).tag(option)
+                    }
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.body.weight(.medium))
+                    .frame(width: 44, height: 44)
+                    .glassCard(cornerRadius: 22, interactive: true)
             }
-            .pickerStyle(.menu)
             .disabled(busy || recording || captureID != nil)
-            .frame(minHeight: 44)
-            Spacer()
-            Button("Done") { dismiss() }.frame(minHeight: 44)
+            .accessibilityLabel("Camera mode")
+            .accessibilityValue(mode.label)
+
+            VStack(spacing: 3) {
+                Text("Visual Intelligence")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Text(mode.label).font(.caption).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.subheadline.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .glassCard(cornerRadius: 22, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Visual Intelligence")
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 4)
+        .padding(.vertical, 9)
         .background(.regularMaterial)
     }
 
@@ -189,6 +222,8 @@ struct VisualIntelligenceView: View {
                     Spacer(minLength: 12)
                     cameraBottom
                         .frame(maxHeight: geometry.size.height * (dynamicTypeSize.isAccessibilitySize ? 0.68 : 0.46))
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
                 }
             }
         }
@@ -234,7 +269,10 @@ struct VisualIntelligenceView: View {
                     Button(action: takePhoto) {
                         Circle().strokeBorder(.white, lineWidth: 3)
                             .frame(width: 64, height: 64)
-                            .overlay { Circle().fill(.white).padding(6) }
+                            .overlay {
+                                Circle().fill(.white).padding(6)
+                                MaxLogoView(width: 29)
+                            }
                     }
                     .buttonStyle(.plain)
                     .disabled(camera.device == nil || busy || captureID != nil)
@@ -245,7 +283,7 @@ struct VisualIntelligenceView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity)
-            .background(.regularMaterial)
+            .glassCard(cornerRadius: 26, depth: .regular)
         } else {
             ViewThatFits(in: .vertical) {
                 capturedControls
@@ -253,7 +291,7 @@ struct VisualIntelligenceView: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
             }
-            .background(.regularMaterial)
+            .glassCard(cornerRadius: 26, depth: .regular)
         }
     }
 

@@ -47,45 +47,40 @@ struct SettingsView: View {
                         // ── Avatar + name + plan ──────────────────────────────
                         profileHeader
 
-                        // ── QUICK ACTIONS ─────────────────────────────────────
-                        ProfileSection(title: "QUICK ACTIONS") {
-                            ProfileRow(icon: "brain", iconColor: Color(hex: "#315E73"),
-                                       title: "Memory") { showMemory = true }
-                            Divider().padding(.leading, 56)
-                            ProfileRow(icon: "lock.fill", iconColor: Color(hex: "#6B7280"),
-                                       title: "Privacy") { showPrivacy = true }
-                            Divider().padding(.leading, 56)
+                        ProfileSection(title: "Account") {
                             ProfileRow(icon: "creditcard", iconColor: Color(hex: "#315E73"),
                                        title: "Subscription") { showSubscription = true }
+                            Divider().padding(.leading, 56)
+                            ProfileRow(icon: "rectangle.portrait.and.arrow.right", iconColor: Color(hex: "#315E73"),
+                                       title: "Sign out") { showSignOutConfirm = true }
                         }
 
-                        // ── CONFIGURATION ─────────────────────────────────────
-                        ProfileSection(title: "CONFIGURATION") {
+                        ProfileSection(title: "Preferences") {
+                            ProfileRow(icon: "person.fill", iconColor: Color(hex: "#315E73"), title: "Assistant") { showAssistant = true }
+                            Divider().padding(.leading, 56)
+                            ProfileRow(icon: "circle.lefthalf.filled", iconColor: Color(hex: "#6B7280"), title: "Appearance") { showAppearance = true }
+                            Divider().padding(.leading, 56)
                             ProfileRow(icon: "textformat.abc", iconColor: Color(hex: "#315E73"), title: "Voice vocabulary") { showVocabulary = true }
                             Divider().padding(.leading, 56)
-                            ProfileRow(icon: "sun.horizon.fill", iconColor: Color(hex: "#F59E0B"),
-                                       title: "Morning Briefing") { showBriefing = true }
+                            ProfileRow(icon: "sun.horizon.fill", iconColor: Color(hex: "#315E73"), title: "Morning Briefing") { showBriefing = true }
                             if !EmailMonitorService.shared.clientID.isEmpty {
                                 Divider().padding(.leading, 56)
-                                ProfileRow(icon: "envelope.fill", iconColor: Color(hex: "#315E73"),
-                                           title: "Email Reminders") { showEmailConfig = true }
+                                ProfileRow(icon: "envelope.fill", iconColor: Color(hex: "#315E73"), title: "Email Reminders") { showEmailConfig = true }
                             }
-                            Divider().padding(.leading, 56)
-                            ProfileRow(icon: "person.fill", iconColor: Color(hex: "#315E73"),
-                                       title: "Assistant") { showAssistant = true }
-                            Divider().padding(.leading, 56)
-                            ProfileRow(icon: "circle.lefthalf.filled", iconColor: Color(hex: "#6B7280"),
-                                       title: "Appearance") { showAppearance = true }
                         }
 
-                        // ── ABOUT ─────────────────────────────────────────────
-                        ProfileSection(title: "ABOUT") {
-                            ProfileRow(icon: "questionmark.circle.fill", iconColor: Color(hex: "#315E73"),
-                                       title: "Max Support") { showSupport = true }
-                            PrivacyPolicyLink().padding(.horizontal, 16)
+                        ProfileSection(title: "Privacy and data") {
+                            ProfileRow(icon: "brain", iconColor: Color(hex: "#315E73"), title: "Memory") { showMemory = true }
                             Divider().padding(.leading, 56)
-                            ProfileRow(icon: "lock.shield.fill", iconColor: Color(hex: "#6B7280"),
-                                       title: "AI privacy") { showAIPrivacy = true }
+                            ProfileRow(icon: "lock.fill", iconColor: Color(hex: "#6B7280"), title: "Privacy settings") { showPrivacy = true }
+                            Divider().padding(.leading, 56)
+                            ProfileRow(icon: "lock.shield.fill", iconColor: Color(hex: "#6B7280"), title: "AI privacy") { showAIPrivacy = true }
+                            Divider().padding(.leading, 56)
+                            PrivacyPolicyLink().padding(.horizontal, 16)
+                        }
+
+                        ProfileSection(title: "Support") {
+                            ProfileRow(icon: "questionmark.circle.fill", iconColor: Color(hex: "#315E73"), title: "Max Support") { showSupport = true }
                             Divider().padding(.leading, 56)
                             HStack {
                                 Label {
@@ -107,37 +102,16 @@ struct SettingsView: View {
                             .padding(.horizontal, 16)
                         }
 
-                        // ── DANGER ZONE ───────────────────────────────────────
-                        ProfileSection(title: "") {
-                            Button {
-                                showClearConfirm = true
-                            } label: {
-                                HStack {
-                                    Spacer()
-                                    Text("Clear Conversation History")
-                                        .font(.body)
-                                        .foregroundStyle(Color(hex: "#EF4444"))
-                                    Spacer()
-                                }
-                                .padding(.vertical, 14)
+                        ProfileSection(title: "Manage data") {
+                            Button(role: .destructive) { showClearConfirm = true } label: {
+                                Text("Clear Conversation History")
+                                    .font(.body)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
                             }
-
+                            .foregroundStyle(.red)
                             Divider()
                             AccountDeletionButton().padding(.vertical, 14).frame(maxWidth: .infinity)
-                            Divider()
-
-                            Button {
-                                showSignOutConfirm = true
-                            } label: {
-                                HStack {
-                                    Spacer()
-                                    Text("Sign Out")
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(Color(hex: "#EF4444"))
-                                    Spacer()
-                                }
-                                .padding(.vertical, 14)
-                            }
                         }
 
                         // ── Guest Sign in with Apple ──────────────────────────
@@ -297,9 +271,10 @@ private struct ProfileSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 6) {
             if !title.isEmpty {
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
+                    .accessibilityAddTraits(.isHeader)
             }
             VStack(spacing: 0) {
                 content()

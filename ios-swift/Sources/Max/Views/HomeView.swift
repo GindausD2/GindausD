@@ -739,60 +739,69 @@ struct HomeView: View {
 
     private var conversationActions: some View {
         Menu {
-            Button("Thoughts", systemImage: "waveform") {
-                viewModel.endConversation()
-                if !showThoughtsDock { showThoughts = true }
+            Section("Conversation") {
+                Button("Type a message", systemImage: "keyboard", action: openTextEntry)
+                if !voiceTurnActive { voiceActions }
+                Button("New conversation", systemImage: "square.and.pencil") {
+                    pendingImage = nil
+                    composerFocused = false
+                    isTyping = false
+                    viewModel.startNewChat()
+                }
+                Button("Conversation history", systemImage: "clock.arrow.circlepath") {
+                    viewModel.endConversation()
+                    showHistory = true
+                }
             }
-            Menu("Save", systemImage: "square.and.arrow.down") {
-                ForEach(VisualSaveKind.allCases) { kind in
-                    Button(kind.title) {
+            Section("Your day") {
+                Button("Plan your day", systemImage: "square.grid.2x2") {
+                    viewModel.endConversation()
+                    showCompanion = true
+                }
+                Button("Morning briefing", systemImage: "sun.horizon") { viewModel.startMorningBriefing() }
+                if #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac {
+                    Button("Alarms", systemImage: "alarm") {
                         viewModel.endConversation()
                         composerFocused = false
-                        quickSaveKind = kind
+                        showAlarms = true
                     }
+                    .disabled(thoughtScope == nil)
                 }
-            }
-            Button("Type a message", systemImage: "keyboard") { openTextEntry() }
-            Button("Your day", systemImage: "square.grid.2x2") {
-                viewModel.endConversation()
-                showCompanion = true
-            }
-            Button("Morning briefing", systemImage: "sun.horizon") { viewModel.startMorningBriefing() }
-            if !voiceTurnActive { voiceActions }
-            Button("New conversation", systemImage: "square.and.pencil") {
-                pendingImage = nil
-                composerFocused = false
-                isTyping = false
-                viewModel.startNewChat()
-            }
-            Button("Email Brief", systemImage: "envelope") {
-                viewModel.endConversation()
-                composerFocused = false
-                showEmailBrief = true
-            }
-            Button("Save a thought", systemImage: "mic.badge.plus", action: openThoughtRecording)
-            if #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac {
-                Button("Alarms", systemImage: "alarm") {
+                Button("Email Brief", systemImage: "envelope") {
                     viewModel.endConversation()
                     composerFocused = false
-                    showAlarms = true
+                    showEmailBrief = true
                 }
-                .disabled(thoughtScope == nil)
             }
-            Button("Dictate a memory", systemImage: "brain") { viewModel.startThoughtCapture() }
-            Button("Project Resume", systemImage: "arrow.uturn.right") {
-                viewModel.endConversation()
-                composerFocused = false
-                showProjectResume = true
+            Section("Capture and remember") {
+                Button("Save a thought", systemImage: "mic.badge.plus", action: openThoughtRecording)
+                Button("Thoughts", systemImage: "waveform") {
+                    viewModel.endConversation()
+                    if !showThoughtsDock { showThoughts = true }
+                }
+                Button("Dictate a memory", systemImage: "brain") { viewModel.startThoughtCapture() }
+                Menu("Save", systemImage: "square.and.arrow.down") {
+                    ForEach(VisualSaveKind.allCases) { kind in
+                        Button(kind.title) {
+                            viewModel.endConversation()
+                            composerFocused = false
+                            quickSaveKind = kind
+                        }
+                    }
+                }
+                Button("Project Resume", systemImage: "arrow.uturn.right") {
+                    viewModel.endConversation()
+                    composerFocused = false
+                    showProjectResume = true
+                }
             }
-            Button("Visual Intelligence", systemImage: "viewfinder", action: openVisualIntelligence)
-            Button("Attach a photo", systemImage: "photo") { showImageSources = true }
-            Button("Report a response", systemImage: "flag") {
-                viewModel.endConversation()
-                showReport = true
-            }
-            Button("Conversation history", systemImage: "clock.arrow.circlepath") {
-                viewModel.endConversation(); showHistory = true
+            Section("Photos and support") {
+                Button("Visual Intelligence", systemImage: "viewfinder", action: openVisualIntelligence)
+                Button("Attach a photo", systemImage: "photo") { showImageSources = true }
+                Button("Report a response", systemImage: "flag") {
+                    viewModel.endConversation()
+                    showReport = true
+                }
             }
         } label: {
             Image(systemName: "plus")
