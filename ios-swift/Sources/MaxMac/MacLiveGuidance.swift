@@ -51,6 +51,7 @@ final class MacLiveGuidance: ObservableObject {
     @Published private(set) var phase = Phase.idle
     @Published private(set) var status: String?
     @Published private(set) var approval: LaunchApproval?
+    @Published private(set) var inputApproval: MacApprovedInput?
     @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
 
     private let overlay = MacCursorOverlay()
@@ -173,6 +174,37 @@ final class MacLiveGuidance: ObservableObject {
         }
     }
 
+    func prepareInput(_ operation: MacApprovedInput.Operation) {
+        guard mode == .execute, !canStop else { return }
+        refreshPermissions()
+        if !accessibilityGranted { requestAccessibility() }
+        guard accessibilityGranted else { return }
+        let id = activity
+        phase = .choosingPoint
+        status = "Move your pointer over the target in the next 3 seconds."
+        task = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self, self.activity == id, let primary = NSScreen.screens.first else { return }
+            let point = NSEvent.mouseLocation
+            guard let input = MacApprovedInput.select(operation, at: point, primaryTop: primary.frame.maxY) else {
+                self.finish(.failed, operation.selectionError)
+                return
+            }
+            self.inputApproval = input
+            self.phase = .awaitingApproval
+            self.status = nil
+            self.overlay.show(at: point, from: point, control: nil, style: .pointing)
+        }
+    }
+
+    func approveInput(_ id: UUID) {
+        guard mode == .execute, phase == .awaitingApproval,
+              let inputApproval, inputApproval.id == id else { return }
+        self.inputApproval = nil
+        let result = inputApproval.perform()
+        finish(result.verified ? .complete : .failed, result.message)
+    }
+
     func stop(showStatus: Bool = true) {
         let handedOff = phase == .launching
         activity = UUID()
@@ -182,7 +214,7 @@ final class MacLiveGuidance: ObservableObject {
     }
 
     func displayConfigurationDidChange() {
-        if phase == .choosingPoint || phase == .pointing {
+        if phase == .choosingPoint || phase == .pointing || inputApproval != nil {
             stop(showStatus: false)
         }
     }
@@ -190,21 +222,26 @@ final class MacLiveGuidance: ObservableObject {
     private func finish(_ phase: Phase, _ status: String?) {
         task = nil
         approval = nil
+        inputApproval = nil
         overlay.hide()
         self.phase = phase
         self.status = status
     }
 }
 
-private enum MacAccessibilityBounds {
-    static func control(at point: CGPoint, primaryTop: CGFloat) -> CGRect? {
+enum MacAccessibilityBounds {
+    static func hit(at point: CGPoint, primaryTop: CGFloat) -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.2)
         var hit: AXUIElement?
         let result = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(primaryTop - point.y), &hit)
         guard result == .success, let hit else { return nil }
         AXUIElementSetMessagingTimeout(hit, 0.2)
+        return hit
+    }
 
+    static func control(at point: CGPoint, primaryTop: CGFloat) -> CGRect? {
+        guard let hit = hit(at: point, primaryTop: primaryTop) else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(hit, &pid) == .success,
               pid != ProcessInfo.processInfo.processIdentifier,
@@ -223,13 +260,13 @@ private enum MacAccessibilityBounds {
                                          primaryDisplayTop: primaryTop)
     }
 
-    private static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    static func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
         return result
     }
 
-    private static func axValue(_ element: AXUIElement, _ attribute: String, type: AXValueType) -> AXValue? {
+    static func axValue(_ element: AXUIElement, _ attribute: String, type: AXValueType) -> AXValue? {
         guard let result = value(element, attribute), CFGetTypeID(result) == AXValueGetTypeID() else { return nil }
         let native = result as! AXValue
         return AXValueGetType(native) == type ? native : nil

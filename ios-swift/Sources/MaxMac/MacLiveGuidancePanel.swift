@@ -5,6 +5,7 @@ import SwiftUI
 struct MacLiveGuidancePanel: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var guidance: MacLiveGuidance
+    @State private var textToInsert = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -38,12 +39,25 @@ struct MacLiveGuidancePanel: View {
                 }
             case .execute:
                 if let approval = guidance.approval {
-                    approvalView(approval)
+                    approvalView(title: "Open \(approval.app.rawValue) on this Mac?") { guidance.approveLaunch(approval.id) }
+                } else if let approval = guidance.inputApproval {
+                    approvalView(title: approval.title) { guidance.approveInput(approval.id) }
+                    if case .insertText(let text) = approval.operation {
+                        ScrollView { Text(text).textSelection(.enabled) }.frame(maxHeight: 100)
+                    }
                 } else {
                     ForEach(MacLiveGuidance.BuiltInApp.allCases) { app in
                         Button("Open \(app.rawValue)") { guidance.prepareLaunch(app) }
                             .disabled(guidance.canStop)
                     }
+                    Divider()
+                    Button("Choose Calculator Digit") { guidance.prepareInput(.calculatorDigit) }
+                        .disabled(guidance.canStop)
+                    TextField("Text to insert in TextEdit", text: $textToInsert, axis: .vertical)
+                        .lineLimit(2...3)
+                        .disabled(guidance.canStop)
+                    Button("Choose TextEdit Target") { guidance.prepareInput(.insertText(textToInsert)) }
+                        .disabled(guidance.canStop || textToInsert.isEmpty || textToInsert.utf16.count > 1000)
                 }
             }
 
@@ -67,13 +81,13 @@ struct MacLiveGuidancePanel: View {
         }
     }
 
-    private func approvalView(_ approval: MacLiveGuidance.LaunchApproval) -> some View {
+    private func approvalView(title: String, allow: @escaping () -> Void) -> some View {
         let panel = VStack(alignment: .leading, spacing: 8) {
-            Text("Open \(approval.app.rawValue) on this Mac?")
+            Text(title)
                 .font(.callout.weight(.semibold))
             HStack {
                 Button("Cancel") { guidance.stop() }
-                Button("Allow") { guidance.approveLaunch(approval.id) }
+                Button("Allow", action: allow)
                     .buttonStyle(.borderedProminent)
             }
         }

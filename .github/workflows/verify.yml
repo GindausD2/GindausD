@@ -97,22 +97,6 @@ jobs:
         run: |
           xcodebuild -project Max.xcodeproj -scheme MaxWatch -configuration Debug \
             -destination 'generic/platform=watchOS Simulator' CODE_SIGNING_ALLOWED=NO build
-      - name: Check meeting audio timestamps across pauses
-        run: |
-          swiftc Sources/MaxMac/MeetingAudioTimeline.swift scripts/MeetingAudioTimelineRegression.swift -o "$RUNNER_TEMP/max-meeting-timeline"
-          "$RUNNER_TEMP/max-meeting-timeline"
-      - name: Verify Mac window text recognition
-        run: |
-          xcrun swiftc Sources/MaxMac/WindowTextRecognition.swift scripts/WindowTextRecognitionRegression.swift -o "$RUNNER_TEMP/max-window-text"
-          "$RUNNER_TEMP/max-window-text"
-      - name: Verify Max cursor geometry
-        run: |
-          xcrun swiftc Sources/MaxMac/CursorGeometry.swift scripts/CursorGeometryRegression.swift -o "$RUNNER_TEMP/max-cursor-geometry"
-          "$RUNNER_TEMP/max-cursor-geometry"
-      - name: Build native Max Mac companion
-        run: |
-          xcodebuild -project Max.xcodeproj -scheme MaxMac -configuration Debug \
-            -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
       - name: Save build evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -174,6 +158,40 @@ jobs:
           name: duo-simulator-launch
           path: ios-swift/duo-launch.log
           if-no-files-found: ignore
+  mac-build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios-swift
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate app project
+        run: |
+          cp Configuration/Public.example.xcconfig Configuration/Public.xcconfig
+          bash scripts/generate-project.sh
+      - name: Check meeting audio timestamps across pauses
+        run: |
+          swiftc Sources/MaxMac/MeetingAudioTimeline.swift scripts/MeetingAudioTimelineRegression.swift -o "$RUNNER_TEMP/max-meeting-timeline"
+          "$RUNNER_TEMP/max-meeting-timeline"
+      - name: Verify Mac window text recognition
+        run: |
+          xcrun swiftc Sources/MaxMac/WindowTextRecognition.swift scripts/WindowTextRecognitionRegression.swift -o "$RUNNER_TEMP/max-window-text"
+          "$RUNNER_TEMP/max-window-text"
+      - name: Verify Max cursor geometry
+        run: |
+          xcrun swiftc Sources/MaxMac/CursorGeometry.swift scripts/CursorGeometryRegression.swift -o "$RUNNER_TEMP/max-cursor-geometry"
+          "$RUNNER_TEMP/max-cursor-geometry"
+      - name: Build native Max Mac companion
+        run: |
+          xcodebuild -project Max.xcodeproj -scheme MaxMac -configuration Debug \
+            -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
   ios-regressions:
     runs-on: macos-15
     timeout-minutes: 20

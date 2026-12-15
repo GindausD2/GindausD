@@ -21,7 +21,7 @@ struct MaxMacApp: App {
                         Button("Meeting Notes", systemImage: "waveform") { showMeeting = true }
                     }
                 }
-                .sheet(isPresented: $showWindowText) { WindowTextView() }
+                .sheet(isPresented: $showWindowText) { WindowTextView(guidance: guidance) }
                 .sheet(isPresented: $showMeeting) {
                     if #available(macOS 26.0, *) {
                         MeetingCaptureView(store: thoughts, scope: "device")
