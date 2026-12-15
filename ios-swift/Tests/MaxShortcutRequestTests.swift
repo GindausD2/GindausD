@@ -63,4 +63,16 @@ final class MaxShortcutRequestTests: XCTestCase {
             XCTAssertEqual(MaxShortcutRequest.takePending(canEnterHome: true, isActive: true, defaults: defaults), .voice)
         }
     }
+
+    func testTypeAndCallRequestsWaitForHomeAndAreConsumedOnce() {
+        isolated { defaults in
+            for action in [MaxShortcutRequest.Action.type, .call(UUID())] {
+                MaxShortcutRequest.enqueue(action, defaults: defaults, notify: false)
+                XCTAssertNil(MaxShortcutRequest.takePending(canEnterHome: false, isActive: true, defaults: defaults))
+                XCTAssertNil(MaxShortcutRequest.takePending(canEnterHome: true, isActive: false, defaults: defaults))
+                XCTAssertEqual(MaxShortcutRequest.takePending(canEnterHome: true, isActive: true, defaults: defaults), action)
+                XCTAssertNil(MaxShortcutRequest.takePending(canEnterHome: true, isActive: true, defaults: defaults))
+            }
+        }
+    }
 }

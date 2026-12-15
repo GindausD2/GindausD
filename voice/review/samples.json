@@ -1,0 +1,50 @@
+{
+  "model_load_s": 3.447,
+  "samples": [
+    {
+      "text": "Good morning. What would you like to work on first?",
+      "chunks": 10,
+      "file": "welcome.wav",
+      "seconds": 3.2,
+      "first_audio_s": 1.915,
+      "total_s": 3.133,
+      "real_time_factor": 0.979,
+      "longest_chunk_gap_s": 0.138,
+      "rms_dbfs": -17.91,
+      "peak_dbfs": -0.86,
+      "clipped_samples": 0,
+      "mlx_peak_gb": 3.916,
+      "process_peak_gb": 2.598
+    },
+    {
+      "text": "You did it! That took real effort. How does it feel?",
+      "chunks": 14,
+      "file": "celebration.wav",
+      "seconds": 4.48,
+      "first_audio_s": 0.513,
+      "total_s": 2.284,
+      "real_time_factor": 0.51,
+      "longest_chunk_gap_s": 0.139,
+      "rms_dbfs": -24.18,
+      "peak_dbfs": -3.86,
+      "clipped_samples": 0,
+      "mlx_peak_gb": 3.916,
+      "process_peak_gb": 2.598
+    },
+    {
+      "text": "That sounds hard. We can slow down. I'm here with you.",
+      "chunks": 13,
+      "file": "concern.wav",
+      "seconds": 4.08,
+      "first_audio_s": 0.511,
+      "total_s": 2.18,
+      "real_time_factor": 0.534,
+      "longest_chunk_gap_s": 0.169,
+      "rms_dbfs": -24.75,
+      "peak_dbfs": -5.56,
+      "clipped_samples": 0,
+      "mlx_peak_gb": 3.916,
+      "process_peak_gb": 2.598
+    }
+  ]
+}

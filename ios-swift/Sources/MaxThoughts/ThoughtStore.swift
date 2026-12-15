@@ -10,6 +10,7 @@ struct MaxThought: Codable, Identifiable {
     var source: String
     var audio: Data?
     var transcript: String? = nil
+    var localOnly: Bool? = nil
 }
 
 @MainActor
@@ -258,7 +259,7 @@ final class ThoughtStore: ObservableObject {
                     return
                 }
             }
-            let snapshot = local
+            let snapshot = local.filter { $0.localOnly != true }
             for thought in snapshot {
                 guard generation == attempt else { return }
                 let record = CKRecord(recordType: "MaxThought", recordID: .init(recordName: thought.id.uuidString))

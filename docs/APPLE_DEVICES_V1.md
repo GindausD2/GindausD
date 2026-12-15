@@ -36,6 +36,16 @@ Before distributing, use a signed development build to verify CloudKit and promo
 
 On the original iPhone, first check that a fresh demo can send and receive one regular chat message. If it reports that OpenAI data sharing must be reviewed, verify that the TestFlight build and its beta backend agree on the consent flow before treating chat as ready. The Apple-device archive does not certify that live beta path.
 
+## Archive for TestFlight and App Review
+
+On a Mac signed in to Xcode with the Max Apple Developer team, use the production settings from `ios-swift/Configuration/Public.supabase.example.xcconfig` in the local `Public.xcconfig`. Preserve existing settings needed for production. Confirm the marketing version in `ios-swift/project.yml` matches the App Store Connect draft, and use an unused build number. From the repository root, run:
+
+```bash
+MAX_APPLE_TEAM_ID=YOURTEAMID MAX_BUILD_NUMBER=21 bash ios-swift/scripts/archive-beta.sh ios-app-store
+```
+
+The script checks the production endpoint, signature, and extension metadata. Open the archive from `ios-swift/build/app-store` in Xcode Organizer and choose **Distribute App → TestFlight & App Store**. Verify the processed build on TestFlight before selecting it in App Store Connect for App Review. [Apple’s distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
+
 ## Device acceptance
 
 Use Xcode 27.1 or newer for the full iPhone Duo display and the Duo simulator in Device Hub. The existing Xcode 26 GitHub workflow checks compatibility with the older SDK. It cannot validate Duo screen transitions.

@@ -16,6 +16,7 @@ struct VisualSaveView: View {
     let kind: VisualSaveKind
     let account: String
     let sourceText: String
+    private let noteTitle: String?
     let onSave: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
@@ -25,12 +26,20 @@ struct VisualSaveView: View {
     @State private var error: String?
     @State private var work: Task<Void, Never>?
 
-    init(kind: VisualSaveKind, text: String, account: String, onSave: @escaping (String) -> Void) {
+    init(kind: VisualSaveKind, text: String, account: String, noteTitle: String? = nil, onSave: @escaping (String) -> Void) {
         self.kind = kind
         self.account = account
         sourceText = text
+        self.noteTitle = kind == .note ? noteTitle : nil
         self.onSave = onSave
+        _title = State(initialValue: kind == .note ? noteTitle ?? "" : "")
         _text = State(initialValue: kind == .memory ? "" : text)
+    }
+
+    private var canSave: Bool {
+        guard work == nil else { return false }
+        if kind == .memory { return !text.trimmedForSave.isEmpty }
+        return !title.trimmedForSave.isEmpty && (noteTitle == nil || !text.trimmedForSave.isEmpty)
     }
 
     var body: some View {
@@ -60,13 +69,13 @@ struct VisualSaveView: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .disabled(work != nil)
-            .navigationTitle(kind.title)
+            .navigationTitle(noteTitle ?? kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(kind == .reminder ? "Schedule" : "Save", action: save)
-                        .disabled(work != nil || (kind == .memory ? text.trimmedForSave.isEmpty : title.trimmedForSave.isEmpty))
+                        .disabled(!canSave)
                 }
             }
         }
@@ -74,7 +83,8 @@ struct VisualSaveView: View {
     }
 
     private func save() {
-        guard work == nil, StorageService.shared.accountScope == account else {
+        guard canSave else { return }
+        guard StorageService.shared.accountScope == account else {
             error = "Your account changed. Reopen the camera and try again."
             return
         }

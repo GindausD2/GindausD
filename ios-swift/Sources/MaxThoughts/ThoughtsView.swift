@@ -11,6 +11,9 @@ struct ThoughtsView: View {
     @Binding var captureRequested: Bool
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var capture = ThoughtCapture()
+    #if os(macOS)
+    @State private var liveActivity = MacRecordingActivity()
+    #endif
     @State private var title = ""
     @State private var draftAudio: Data?
     @State private var draftTranscript = ""
@@ -120,9 +123,13 @@ struct ThoughtsView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
+                #if os(macOS)
+                if showingEditor && !capture.recording && !capture.starting { checkpoint() }
+                #else
                 recordingTask?.cancel()
                 if capture.recording { finishRecording() }
                 else if showingEditor { checkpoint() }
+                #endif
                 capture.stopPlayback()
             }
             if phase == .active, canSync && store.syncEnabled { Task { await store.sync() } }
@@ -194,6 +201,15 @@ struct ThoughtsView: View {
                 .padding()
             }
             .interactiveDismissDisabled()
+            #if os(macOS)
+            .onChange(of: capture.recording) { _, recording in
+                if recording {
+                    liveActivity.start(.thought, at: .now, stop: finishRecording)
+                } else {
+                    liveActivity.end()
+                }
+            }
+            #endif
             .confirmationDialog("Discard this thought?", isPresented: $confirmingDiscard) {
                 Button("Discard", role: .destructive) {
                     guard let draftScope, draftScope == scope else { return }
@@ -276,6 +292,9 @@ struct ThoughtsView: View {
     }
 
     private func discardCapture() {
+        #if os(macOS)
+        liveActivity.end()
+        #endif
         recordingTask?.cancel()
         finishTask?.cancel()
         finishTask = nil
@@ -301,6 +320,9 @@ struct ThoughtsView: View {
             // The stable ID also prevents reopening this draft if cleanup is interrupted.
             try? store.clearRecoveryDraft(expectedScope: draftScope)
             selectedID = thought.id
+            #if os(iOS)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
             message = nil
             showingEditor = false
             if canSync && store.syncEnabled { Task { await store.sync() } }

@@ -21,7 +21,10 @@ return createServer(async (req, res) => {
       if (controller.signal.aborted) break;
     }
     res.end();
-  } catch { if (!res.headersSent) res.writeHead(500); res.end(); }
+  } catch {
+    if (res.headersSent) res.destroy();
+    else { res.writeHead(500); res.end(); }
+  }
 });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

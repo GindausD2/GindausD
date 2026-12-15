@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { openAIMessages, maxStream } from '../openai.mjs';
 import { chunk, frame, textStream } from './openai-fixtures.mjs';
 const tools = [{ name: 'save_note' }, { name: 'get_datetime' }];
-const stream = async (raw, split = false) => {
+const stream = async (raw, split = false, mascot = false) => {
   const bytes = new TextEncoder().encode(raw);
   const body = new ReadableStream({ start(c) { if (split) for (const byte of bytes) c.enqueue(Uint8Array.of(byte)); else c.enqueue(bytes); c.close(); } });
-  return new Response(maxStream(body, tools, new AbortController().signal)).text();
+  return new Response(maxStream(body, tools, new AbortController().signal, mascot)).text();
 };
 test('native multi-tool continuation converts to OpenAI assistant/tool roles and keeps text', () => {
   const result = openAIMessages([
@@ -74,4 +74,15 @@ test('consumer cancellation cancels the upstream reader', async () => {
   const upstream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(frame(chunk({ content: 'Hello' })))); }, cancel() { cancelled = true; } });
   const reader = maxStream(upstream, [], new AbortController().signal).getReader();
   await reader.read(); await reader.cancel(); assert.equal(cancelled, true);
+});
+
+test('opt-in mascot metadata is separated from fragmented spoken and displayed text', async () => {
+  const raw = [chunk({content:'[mo'}), chunk({content:'od:delighted] Congratulations!'}), chunk({}, 'stop')].map(frame).join('') + frame('[DONE]');
+  const output = await stream(raw, true, true);
+  const events = output.split('\n').filter(l => l.startsWith('data: ')).map(l => JSON.parse(l.slice(6)));
+  assert.deepEqual(events[0], {type:'mascot_mood', mood:'delighted'});
+  assert.equal(events[1].delta.text, 'Congratulations!');
+  assert.doesNotMatch(output, /\[mood:/);
+  assert.match(await stream(textStream('Ordinary reply'), true, true), /Ordinary reply/);
+  assert.match(await stream(textStream('[mood:calm] Hello'), false, false), /\[mood:calm\]/);
 });

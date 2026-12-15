@@ -1,0 +1,8 @@
+{
+  "method": "Qwen Base speaker-encoder cosine to fixed reference",
+  "scores": {
+    "welcome": 0.9756,
+    "celebration": 0.9866,
+    "concern": 0.9876
+  }
+}

@@ -39,7 +39,7 @@ final class AuthService: ObservableObject {
                 let ids = StorageService.shared.loadReminders().map(\.id) + [BriefingService.notificationID]
                 UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
-                if oldValue != nil { IslandVoiceTurn.shared.cancel() }
+                if oldValue != nil { IslandVoiceTurn.shared.endSession() }
                 VoiceService.shared.stopRecording(); VoiceService.shared.stopSpeaking()
                 VoiceService.shared.clearRecentCloudSpeech()
                 ReminderApprovalService.shared.cancel()
@@ -57,6 +57,7 @@ final class AuthService: ObservableObject {
             }
             ThoughtStore.shared.open(scope: currentUser?.id?.lowercased())
             StorageService.shared.setAccountScope(scope)
+            StorageService.shared.setReminderWidgetUser(isDemoExpired ? nil : currentUser)
             if changedScope { CommitmentStore.shared.reconcileRequests(scope: scope) }
             if oldValue?.id != currentUser?.id || oldValue?.isDemo != currentUser?.isDemo {
                 Task { await StoreKitService.shared.refreshEntitlements() }
@@ -145,7 +146,8 @@ final class AuthService: ObservableObject {
     func markDemoExpired() {
         guard currentUser?.isDemo == true else { return }
         serverExpiredDemo = true
-        IslandVoiceTurn.shared.cancel()
+        StorageService.shared.setReminderWidgetUser(nil)
+        IslandVoiceTurn.shared.endSession()
         VoiceService.shared.stopRecording(); VoiceService.shared.stopSpeaking()
         VoiceService.shared.clearRecentCloudSpeech()
         LiveActivityService.shared.stopPersistentSession()

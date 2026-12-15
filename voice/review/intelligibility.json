@@ -1,0 +1,26 @@
+[
+  {
+    "file": "max-v1.wav",
+    "transcript": "Hey, I'm Max. Take a breath. We have a little time and I think we can figure this out together.",
+    "word_errors": 0,
+    "expected_words": 20
+  },
+  {
+    "file": "welcome.wav",
+    "transcript": "Good morning. What would you like to work on first?",
+    "word_errors": 0,
+    "expected_words": 10
+  },
+  {
+    "file": "celebration.wav",
+    "transcript": "You did it. That took real effort. How does it feel?",
+    "word_errors": 0,
+    "expected_words": 11
+  },
+  {
+    "file": "concern.wav",
+    "transcript": "That sounds hard. We can slow down. I'm here with you.",
+    "word_errors": 0,
+    "expected_words": 11
+  }
+]

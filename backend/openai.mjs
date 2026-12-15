@@ -45,7 +45,7 @@ export function openAIMessages(messages, system) {
 }
 
 const encode = event => new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-export function maxStream(upstream, tools, signal) {
+export function maxStream(upstream, tools, signal, mascot = false) {
   const reader = upstream.getReader(), allowed = new Set(tools.map(t => t.name));
   let cancelled = false;
   const abort = () => { reader.cancel(signal.reason).catch(() => {}); };
@@ -55,6 +55,9 @@ export function maxStream(upstream, tools, signal) {
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let buffer = '', total = 0, finish = null, done = false;
     const calls = new Map(), ids = new Set();
+    let prefix = '', moodResolved = !mascot;
+    const moods = /^(?:\s*)\[mood:(calm|warm|curious|unsure|delighted|startled|sad|angry)\]\s*/;
+    const textEvent = text => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } });
     try {
       while (!done) {
         const chunk = await reader.read();
@@ -78,7 +81,21 @@ export function maxStream(upstream, tools, signal) {
           for (const text of [delta.content, delta.refusal]) {
             if (text != null) {
               if (typeof text !== 'string') throw Error('Invalid text');
-              if (text) yield { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } };
+              if (!text) continue;
+              if (moodResolved) { yield textEvent(text); continue; }
+              prefix += text;
+              const match = moods.exec(prefix);
+              if (match) {
+                moodResolved = true;
+                yield { type: 'mascot_mood', mood: match[1] };
+                const rest = prefix.slice(match[0].length);
+                if (rest) yield textEvent(rest);
+                prefix = '';
+              } else if (prefix.length >= 64 || !('[mood:'.startsWith(prefix.trimStart()) || prefix.trimStart().startsWith('[mood:'))) {
+                moodResolved = true;
+                yield textEvent(prefix);
+                prefix = '';
+              }
             }
           }
           for (const part of delta.tool_calls || []) {
@@ -98,6 +115,7 @@ export function maxStream(upstream, tools, signal) {
         if (chunk.done && !done) throw Error('Incomplete stream');
       }
       if (!['stop', 'tool_calls'].includes(finish) || (finish === 'stop' && calls.size) || (finish === 'tool_calls' && !calls.size)) throw Error('Incomplete reply');
+      if (prefix) yield textEvent(prefix);
       // Validate all calls first, then serialize blocks for the native parser.
       const completed = [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => {
         const input = JSON.parse(call.arguments || '{}');

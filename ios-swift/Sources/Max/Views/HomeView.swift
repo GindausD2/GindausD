@@ -1,6 +1,8 @@
 import SwiftUI
 import PhotosUI
 import Combine
+import Contacts
+import ContactsUI
 import UIKit
 import WidgetKit
 
@@ -15,13 +17,17 @@ struct HomeView: View {
     @ObservedObject private var lifeApproval = LifeMemoryApproval.shared
     @StateObject private var viewModel: HomeViewModel
     @State private var showCompanion: Bool = false
+    @State private var openReminders = false
     @State private var showThoughts = false
     @State private var showThoughtsDock = false
     @State private var recordThoughtRequested = false
     @State private var showAlarms = false
     @State private var quickSaveKind: VisualSaveKind?
+    @State private var quickNoteTitle: String?
     @State private var quickSaveMessage: String?
     @State private var pendingSaveConfirmation: String?
+    @State private var showContactPicker = false
+    @State private var selectedPhone: (number: String, scope: String)?
     @ObservedObject private var thoughtStore = ThoughtStore.shared
 
     private var thoughtScope: String? { authService.currentUser?.id?.lowercased() }
@@ -38,6 +44,7 @@ struct HomeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var islandNotice: String?
+    @State private var islandCallError: String?
     @State private var showHistory: Bool = false
     @State private var showCamera = false
     @State private var showImageSources = false
@@ -95,6 +102,7 @@ struct HomeView: View {
                 thoughtStore.open(scope: current)
                 if previous != current {
                     quickSaveKind = nil
+                    quickNoteTitle = nil
                     quickSaveMessage = nil
                     pendingSaveConfirmation = nil
                     showAlarms = false
@@ -104,8 +112,22 @@ struct HomeView: View {
             .sheet(item: $quickSaveKind, onDismiss: {
                 quickSaveMessage = pendingSaveConfirmation
                 pendingSaveConfirmation = nil
+                quickNoteTitle = nil
             }) { kind in
-                VisualSaveView(kind: kind, text: "", account: StorageService.shared.accountScope) { pendingSaveConfirmation = $0 }
+                VisualSaveView(kind: kind, text: "", account: StorageService.shared.accountScope,
+                               noteTitle: quickNoteTitle) { pendingSaveConfirmation = $0 }
+            }
+            .sheet(isPresented: $showContactPicker, onDismiss: {
+                if let selectedPhone, selectedPhone.scope == StorageService.shared.accountScope {
+                    viewModel.phoneCallTarget = selectedPhone.number
+                }
+                selectedPhone = nil
+            }) {
+                let scope = StorageService.shared.accountScope
+                MaxPhoneNumberPicker { number in
+                    if let number, StorageService.shared.accountScope == scope { selectedPhone = (number, scope) }
+                    showContactPicker = false
+                }
             }
             .alert(quickSaveMessage ?? "", isPresented: Binding(
                 get: { quickSaveMessage != nil },
@@ -113,14 +135,51 @@ struct HomeView: View {
             )) {
                 Button("OK", role: .cancel) { quickSaveMessage = nil }
             }
+            .alert("Review phone call", isPresented: Binding(
+                get: { viewModel.phoneCallTarget != nil }, set: { if !$0 { viewModel.phoneCallTarget = nil } }
+            ), presenting: viewModel.phoneCallTarget) { target in
+                Button("Call") {
+                    viewModel.phoneCallTarget = nil
+                    let scope = StorageService.shared.accountScope
+                    Task { @MainActor in
+                        do { try await ToolsService.shared.openPhonePrompt(target: target, scope: scope) }
+                        catch { if StorageService.shared.accountScope == scope { islandCallError = error.localizedDescription } }
+                    }
+                }
+                Button("Cancel", role: .cancel) { viewModel.phoneCallTarget = nil }
+            } message: { target in
+                Text("Open the iPhone call prompt for \(target)?")
+            }
+            .alert("Couldn’t open the phone call", isPresented: Binding(
+                get: { islandCallError != nil }, set: { if !$0 { islandCallError = nil } }
+            )) {
+                Button("OK", role: .cancel) { islandCallError = nil }
+            } message: {
+                Text(islandCallError ?? "Try again in Max.")
+            }
             .sheet(isPresented: $showReport) { SupportContactView(reporting: true) }
             .onAppear(perform: restoreConversation)
             .onChange(of: viewModel.conversationState) { _, state in updateLiveActivity(state) }
             .onChange(of: viewModel.streamingText) { _, text in updateLiveActivitySnippet(text) }
+            .onChange(of: playback.isPreparingSpeech) { _, _ in
+                if viewModel.conversationState == .speaking { updateLiveActivity(.speaking) }
+            }
+            .onReceive(playback.$inputLevel.combineLatest(playback.$outputLevel)
+                .throttle(for: .milliseconds(1400), scheduler: RunLoop.main, latest: true)) { levels in
+                    guard !IslandVoiceTurn.shared.isRunning else { return }
+                    if viewModel.conversationState == .listening {
+                        liveActivity.updateVoiceMeter(levels.0, phase: .listening)
+                    } else if playback.isSpeaking && !playback.isPreparingSpeech {
+                        liveActivity.updateVoiceMeter(levels.1, phase: .speaking)
+                    }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .maxStartBriefing)) { _ in
                 showProfile = false
                 UserDefaults.standard.removeObject(forKey: "max.pendingBriefing")
                 viewModel.startMorningBriefing()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .maxOpenReminders)) { _ in
+                openPendingReminders()
             }
             .onReceive(NotificationCenter.default.publisher(for: .maxWidgetActivate)) { _ in
                 handlePendingShortcut()
@@ -198,6 +257,10 @@ struct HomeView: View {
                 pendingImage = nil
                 isTyping = false
                 composerFocused = false
+                selectedPhone = nil
+                showContactPicker = false
+                viewModel.phoneCallTarget = nil
+                islandCallError = nil
                 viewModel.endConversation()
                 viewModel.loadMessages()
             }
@@ -216,7 +279,7 @@ struct HomeView: View {
             .sheet(isPresented: $viewModel.showAIPrivacy) {
                 AIPrivacyView(scope: StorageService.shared.accountScope)
             }
-            .sheet(isPresented: $showCompanion) { CompanionView() }
+            .sheet(isPresented: $showCompanion, onDismiss: { openReminders = false }) { CompanionView(openReminders: openReminders) }
             .sheet(isPresented: $showProfile) { CompanionProfileSheet(onClearHistory: viewModel.clearHistory) }
             .sheet(isPresented: $showHistory) {
                 ConversationHistoryView(onNewChat: {
@@ -304,8 +367,16 @@ struct HomeView: View {
             }
     }
 
+    private func openPendingReminders() {
+        guard UserDefaults.standard.bool(forKey: "max.pendingReminders") else { return }
+        UserDefaults.standard.removeObject(forKey: "max.pendingReminders")
+        openReminders = true
+        showCompanion = true
+    }
+
     private func restoreConversation() {
         viewModel.loadMessages()
+        openPendingReminders()
         if scenePhase == .active { liveActivity.startPersistentSession() }
         handlePendingShortcut()
         if UserDefaults.standard.bool(forKey: "max.pendingBriefing") {
@@ -322,18 +393,19 @@ struct HomeView: View {
     }
 
     private func updateLiveActivity(_ state: ConversationState) {
+        guard !IslandVoiceTurn.shared.isRunning else { return }
         switch state {
         case .idle: liveActivity.keepAlive()
         case .listening: liveActivity.start()
         case .thinking: liveActivity.update(phase: .thinking)
-        case .speaking: liveActivity.update(phase: .speaking)
+        case .speaking: liveActivity.update(phase: playback.isPreparingSpeech ? .thinking : .speaking)
         }
     }
 
     private func updateLiveActivitySnippet(_ text: String) {
         let state = viewModel.conversationState
         guard state == .thinking || state == .speaking else { return }
-        liveActivity.update(phase: state == .thinking ? .thinking : .speaking, snippet: text)
+        liveActivity.update(phase: state == .thinking || playback.isPreparingSpeech ? .thinking : .speaking, snippet: text)
     }
 
     private func handlePendingShortcut() {
@@ -354,6 +426,21 @@ struct HomeView: View {
             return
         }
         showVisualIntelligence = false
+        if action == .type {
+            IslandVoiceTurn.shared.cancel()
+            openTextEntry()
+            viewModel.continueFromIsland()
+            return
+        }
+        if case .call(let id) = action {
+            IslandVoiceTurn.shared.cancel()
+            if let target = IslandVoiceTurn.shared.takeCall(id: id, scope: StorageService.shared.accountScope) {
+                viewModel.phoneCallTarget = target
+            } else {
+                islandCallError = "This call request expired. Ask Max to call again."
+            }
+            return
+        }
         let result = liveActivity.startPersistentSession()
         if action == .saveThought {
             openThoughtRecording()
@@ -409,19 +496,7 @@ struct HomeView: View {
 
     private var topBar: some View {
         HStack {
-            Button {
-                pendingImage = nil
-                showProfile = false
-                isTyping = false
-                composerFocused = false
-                viewModel.startNewChat()
-            } label: {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 18, weight: .regular))
-                    .frame(width: 44, height: 44)
-                    .glassCard(cornerRadius: 22, interactive: true)
-            }
-            .accessibilityLabel("New conversation")
+            pencilMenu
 
             Spacer()
             MaxJourneyLogo(width: 44)
@@ -441,6 +516,82 @@ struct HomeView: View {
         .padding(.horizontal, 22)
         .padding(.top, 10)
         .padding(.bottom, 8)
+    }
+
+    private var pencilMenu: some View {
+        Menu {
+            Button("Family & Friends", systemImage: "person.2") {
+                viewModel.endConversation()
+                composerFocused = false
+                showContactPicker = true
+            }
+            Button("Record", systemImage: "waveform", action: openThoughtRecording)
+            alarmMenuButton
+            Button("Daily Reflection", systemImage: "moon.circle") {
+                viewModel.endConversation()
+                composerFocused = false
+                quickNoteTitle = "Daily Reflection"
+                quickSaveKind = .note
+            }
+            Button("Report a response", systemImage: "flag", action: openReport)
+            Button("Attach a photo", systemImage: "photo") { showImageSources = true }
+            Button("Project Resume", systemImage: "arrow.uturn.right", action: openProjectResume)
+            Button("Save a thought", systemImage: "mic.badge.plus") { openPromptDraft("Remember this: ") }
+            Button("Email Brief", systemImage: "envelope", action: openEmailBrief)
+            Menu("Rides, flights and food", systemImage: "airplane") {
+                Button("Plan a ride", systemImage: "car") { openPromptDraft("Help me plan a ride from ") }
+                Button("Plan a flight", systemImage: "airplane") { openPromptDraft("Help me plan a flight from ") }
+                Button("Find food nearby", systemImage: "fork.knife") { openPromptDraft("Suggest places to eat near ") }
+            }
+            Button("Conversation history", systemImage: "clock.arrow.circlepath", action: openHistory)
+            Button("New Chat", systemImage: "square.and.pencil", action: startNewChat)
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .font(.system(size: 18, weight: .regular))
+                .frame(width: 44, height: 44)
+                .glassCard(cornerRadius: 22, interactive: true)
+        }
+        .accessibilityLabel("Quick actions")
+        .accessibilityHint("Opens the pencil menu")
+    }
+
+    private func startNewChat() {
+        pendingImage = nil
+        showProfile = false
+        isTyping = false
+        composerFocused = false
+        viewModel.startNewChat()
+    }
+
+    private func openHistory() {
+        viewModel.endConversation()
+        composerFocused = false
+        showHistory = true
+    }
+
+    private func openEmailBrief() {
+        viewModel.endConversation()
+        composerFocused = false
+        showEmailBrief = true
+    }
+
+    private func openProjectResume() {
+        viewModel.endConversation()
+        composerFocused = false
+        showProjectResume = true
+    }
+
+    private func openReport() {
+        viewModel.endConversation()
+        composerFocused = false
+        showReport = true
+    }
+
+    private func openPromptDraft(_ prompt: String) {
+        openTextEntry()
+        if viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            viewModel.inputText = prompt
+        }
     }
 
     // MARK: - Transcript
@@ -596,20 +747,18 @@ struct HomeView: View {
                     .padding(.horizontal, 12)
                     .accessibilityLabel("Live transcription")
                 }
-            } else if !isTyping {
-                Text(viewModel.inputText.isEmpty ? "Tap to hear Max · Hold for voice options" : "Draft ready · use + to edit")
+            } else if !isTyping && !composerFocused {
+                Text("Tap the orb to talk")
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            if isTyping && !voiceTurnActive {
-                textComposer
-            } else {
+            if voiceTurnActive || (!isTyping && !composerFocused) {
                 orbDock
                 if viewModel.conversationState == .idle, let account = authService.currentUser?.storageScope {
                     NextUpCard(account: account)
                 }
             }
-            if !voiceTurnActive && !isTyping { homeCaptureShortcuts }
+            if !voiceTurnActive { textComposer }
         }
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: viewModel.conversationState)
@@ -655,7 +804,8 @@ struct HomeView: View {
 
     private var orbButton: some View {
         Button(action: viewModel.handleOrbTap) {
-            OrbView(state: viewModel.orbState(isPlayingSpeech: playback.isSpeaking && !playback.isPreparingSpeech), size: 64)
+            OrbView(state: viewModel.orbState(isPlayingSpeech: playback.isSpeaking && !playback.isPreparingSpeech),
+                    size: voiceTurnActive || dynamicTypeSize.isAccessibilitySize ? 64 : 84)
                 .contentShape(Circle())
         }
         .accessibilityLabel(viewModel.orbAccessibilityLabel)
@@ -673,54 +823,57 @@ struct HomeView: View {
         }
     }
 
+    @ViewBuilder private var alarmMenuButton: some View {
+        if #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac {
+            Button("Alarms", systemImage: "alarm") {
+                viewModel.endConversation()
+                composerFocused = false
+                showAlarms = true
+            }
+            .disabled(thoughtScope == nil)
+        }
+    }
+
     private var conversationActions: some View {
         Menu {
-            Button("Thoughts", systemImage: "waveform") {
-                viewModel.endConversation()
-                if !showThoughtsDock { showThoughts = true }
+            Section("Conversation") {
+                Button("Type a message", systemImage: "keyboard", action: openTextEntry)
+                if !voiceTurnActive { voiceActions }
+                Button("New conversation", systemImage: "square.and.pencil", action: startNewChat)
+                Button("Conversation history", systemImage: "clock.arrow.circlepath", action: openHistory)
             }
-            Menu("Save", systemImage: "square.and.arrow.down") {
-                ForEach(VisualSaveKind.allCases) { kind in
-                    Button(kind.title) {
-                        viewModel.endConversation()
-                        composerFocused = false
-                        quickSaveKind = kind
+            Section("Your day") {
+                Button("Plan your day", systemImage: "square.grid.2x2") {
+                    viewModel.endConversation()
+                    showCompanion = true
+                }
+                Button("Morning briefing", systemImage: "sun.horizon") { viewModel.startMorningBriefing() }
+                alarmMenuButton
+                Button("Email Brief", systemImage: "envelope", action: openEmailBrief)
+            }
+            Section("Capture and remember") {
+                Button("Save a thought", systemImage: "mic.badge.plus", action: openThoughtRecording)
+                Button("Thoughts", systemImage: "waveform") {
+                    viewModel.endConversation()
+                    if !showThoughtsDock { showThoughts = true }
+                }
+                Button("Dictate a memory", systemImage: "brain") { viewModel.startThoughtCapture() }
+                Menu("Save", systemImage: "square.and.arrow.down") {
+                    ForEach(VisualSaveKind.allCases) { kind in
+                        Button(kind.title) {
+                            viewModel.endConversation()
+                            composerFocused = false
+                            quickNoteTitle = nil
+                            quickSaveKind = kind
+                        }
                     }
                 }
+                Button("Project Resume", systemImage: "arrow.uturn.right", action: openProjectResume)
             }
-            Button("Type a message", systemImage: "keyboard") { openTextEntry() }
-            Button("Your day", systemImage: "square.grid.2x2") {
-                viewModel.endConversation()
-                showCompanion = true
-            }
-            Button("Morning briefing", systemImage: "sun.horizon") { viewModel.startMorningBriefing() }
-            if !voiceTurnActive { voiceActions }
-            Button("New conversation", systemImage: "square.and.pencil") {
-                pendingImage = nil
-                composerFocused = false
-                isTyping = false
-                viewModel.startNewChat()
-            }
-            Button("Email Brief", systemImage: "envelope") {
-                viewModel.endConversation()
-                composerFocused = false
-                showEmailBrief = true
-            }
-            Button("Save a thought", systemImage: "mic.badge.plus", action: openThoughtRecording)
-            Button("Dictate a memory", systemImage: "brain") { viewModel.startThoughtCapture() }
-            Button("Project Resume", systemImage: "arrow.uturn.right") {
-                viewModel.endConversation()
-                composerFocused = false
-                showProjectResume = true
-            }
-            Button("Visual Intelligence", systemImage: "viewfinder", action: openVisualIntelligence)
-            Button("Attach a photo", systemImage: "photo") { showImageSources = true }
-            Button("Report a response", systemImage: "flag") {
-                viewModel.endConversation()
-                showReport = true
-            }
-            Button("Conversation history", systemImage: "clock.arrow.circlepath") {
-                viewModel.endConversation(); showHistory = true
+            Section("Photos and support") {
+                Button("Visual Intelligence", systemImage: "viewfinder", action: openVisualIntelligence)
+                Button("Attach a photo", systemImage: "photo") { showImageSources = true }
+                Button("Report a response", systemImage: "flag", action: openReport)
             }
         } label: {
             Image(systemName: "plus")
@@ -732,20 +885,26 @@ struct HomeView: View {
     }
 
     private var textComposer: some View {
-        VStack(spacing: 8) {
+        let editing = composerFocused || isTyping
+        let canSend = (!viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pendingImage != nil)
+            && viewModel.conversationState == .idle && !viewModel.isTranscribing
+        return VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Button {
-                    composerFocused = false
-                    isTyping = false
+                    if editing {
+                        composerFocused = false
+                        isTyping = false
+                    } else {
+                        openTextEntry()
+                    }
                 } label: {
-                    Image(systemName: "chevron.down")
+                    Image(systemName: editing ? "chevron.down" : "keyboard")
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(editing ? Color.secondary : Color(hex: "#315E73"))
                         .frame(width: 44, height: 44)
                 }
-                .accessibilityLabel("Return to orb")
-                .accessibilityHint("Keep your draft and hide text entry")
-                TextField("Write a message…", text: $viewModel.inputText, axis: .vertical)
+                .accessibilityLabel(editing ? "Hide keyboard" : "Type to Max")
+                TextField("Message Max", text: $viewModel.inputText, axis: .vertical)
                     .font(.body)
                     .lineLimit(1...4)
                     .fixedSize(horizontal: false, vertical: true)
@@ -754,16 +913,15 @@ struct HomeView: View {
                     .onSubmit { sendDraft() }
                     .disabled(viewModel.conversationState != .idle || viewModel.isTranscribing)
                     .accessibilityLabel("Message Max")
-                if !viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && viewModel.conversationState == .idle {
-                    Button { sendDraft() } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(Color(hex: "#315E73"), in: Circle())
-                    }
-                    .disabled(viewModel.isTranscribing)
-                    .accessibilityLabel("Send message")
+                Button { sendDraft() } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(canSend ? Color.white : Color.secondary.opacity(0.5))
+                        .frame(width: 44, height: 44)
+                        .background(canSend ? Color(hex: "#315E73") : Color.secondary.opacity(0.08), in: Circle())
                 }
+                .disabled(!canSend)
+                .accessibilityLabel("Send message")
             }
             if viewModel.prefersTextReplyForDraft {
                 HStack(spacing: 16) {
@@ -782,7 +940,7 @@ struct HomeView: View {
         }
         .padding(.leading, 4)
         .padding(.trailing, 10)
-        .padding(.vertical, 10)
+        .padding(.vertical, 5)
         .glassCard(cornerRadius: 34, depth: .regular)
     }
 
@@ -791,27 +949,6 @@ struct HomeView: View {
         composerFocused = false
         recordThoughtRequested = true
         if !showThoughtsDock { showThoughts = true }
-    }
-
-    private var homeCaptureShortcuts: some View {
-        HStack(spacing: 16) {
-            Button(action: openThoughtRecording) {
-                Label("Record", systemImage: "waveform").frame(minHeight: 44)
-            }
-            .accessibilityLabel("Record a thought")
-            if #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac {
-                Button {
-                    viewModel.endConversation()
-                    composerFocused = false
-                    showAlarms = true
-                } label: {
-                    Label("Alarms", systemImage: "alarm").frame(minHeight: 44)
-                }
-            }
-        }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(.secondary)
-        .disabled(thoughtScope == nil)
     }
 
     private func openTextEntry() {
@@ -946,6 +1083,36 @@ struct HomeView: View {
     }
 }
 
+private struct MaxPhoneNumberPicker: UIViewControllerRepresentable {
+    let onSelection: (String?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onSelection: onSelection) }
+
+    func makeUIViewController(context: Context) -> CNContactPickerViewController {
+        let picker = CNContactPickerViewController()
+        picker.delegate = context.coordinator
+        picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
+        picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
+        picker.predicateForSelectionOfProperty = NSPredicate(format: "key == %@", CNContactPhoneNumbersKey)
+        return picker
+    }
+
+    func updateUIViewController(_ controller: CNContactPickerViewController, context: Context) {}
+
+    @MainActor
+    final class Coordinator: NSObject, CNContactPickerDelegate {
+        let onSelection: (String?) -> Void
+
+        init(onSelection: @escaping (String?) -> Void) { self.onSelection = onSelection }
+
+        func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
+            onSelection((property.value as? CNPhoneNumber)?.stringValue)
+        }
+
+        func contactPickerDidCancel(_ picker: CNContactPickerViewController) { onSelection(nil) }
+    }
+}
+
 private struct WeatherCreditLink: View {
     let credit: WeatherCredit
     @Environment(\.colorScheme) private var colorScheme
@@ -968,6 +1135,7 @@ private struct WeatherCreditLink: View {
 @MainActor
 final class HomeViewModel: ObservableObject {
     @Published var messages: [Message] = []
+    @Published var phoneCallTarget: String?
     @Published var inputText: String = ""
     @Published var conversationState: ConversationState = .idle
     @Published var streamingText: String = ""
@@ -997,8 +1165,8 @@ final class HomeViewModel: ObservableObject {
     private var capturingThought = false
 
     private let storage = StorageService.shared
-    private let claude  = ClaudeService.shared
-    private let voice   = VoiceService.shared
+    private let claude: any ReplyStreaming
+    private let voice: any ReplyPlaying
     private let capture: any VoiceCapturing
     private var voiceSubscriptions = Set<AnyCancellable>()
     private var voiceInputTask: Task<Void, Never>?
@@ -1014,7 +1182,10 @@ final class HomeViewModel: ObservableObject {
     private var currentConversationId: String = UUID().uuidString
     private var conversationStartedAt: Date = Date()
 
-    init(capture: (any VoiceCapturing)? = nil) {
+    init(capture: (any VoiceCapturing)? = nil, playback: (any ReplyPlaying)? = nil,
+         replies: (any ReplyStreaming)? = nil) {
+        self.claude = replies ?? ClaudeService.shared
+        self.voice = playback ?? VoiceService.shared
         let capture = capture ?? VoiceService.shared
         self.capture = capture
         capture.transcriptUpdates.sink { [weak self] text in
@@ -1062,8 +1233,15 @@ final class HomeViewModel: ObservableObject {
         return conversationState == .idle && !startingVoice && !isTranscribing ? "Tap to hear Max. Voice options are also in Conversation actions." : ""
     }
 
+    private var islandHandoffAt: Date?
+
+    func continueFromIsland() {
+        islandHandoffAt = IslandVoiceTurn.shared.context(for: storage.accountScope).isEmpty ? nil : .now
+    }
+
     func loadMessages() {
         if loadedScope != storage.accountScope {
+            islandHandoffAt = nil
             connectedRequest = nil
             relatedOffer = nil
             lastMemoryOffer = nil
@@ -1081,6 +1259,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     func clearHistory() {
+        islandHandoffAt = nil
         endConversation()
         storage.clearMessages()
         messages = []
@@ -1099,6 +1278,7 @@ final class HomeViewModel: ObservableObject {
         guard loadedScope == scope, storage.accountScope == scope,
               let selected = storage.loadConversations().first(where: { $0.id == id }) else { return false }
         endConversation()
+        islandHandoffAt = nil
         archiveCurrentConversation()
         inputText = ""
         prefersTextReplyForDraft = false
@@ -1185,6 +1365,10 @@ final class HomeViewModel: ObservableObject {
 
     func handleOrbTap() {
         if isDictating { handleMicTap(); return }
+        if usesSignatureVoice && continuousActive && conversationState == .speaking {
+            interruptToListen()
+            return
+        }
         guard conversationState == .idle, !startingVoice, !isTranscribing else {
             handleVoiceTap()
             return
@@ -1196,11 +1380,28 @@ final class HomeViewModel: ObservableObject {
         playSpeech(reply?.content ?? "Hi, I'm Max. I'm here. What's on your mind?")
     }
 
+    var usesSignatureVoice: Bool {
+        SignatureSpeech.enabled && storage.loadSettings().voiceProvider == SignatureSpeech.provider
+    }
+
+    private func interruptToListen() {
+        guard conversationState == .speaking, continuousActive, UIApplication.shared.applicationState == .active else { return }
+        speechCompletionTask?.cancel()
+        voice.stopSpeaking()
+        conversationState = .idle
+        startListening()
+    }
+
     private func playSpeech(_ text: String, continueListening: Bool = false) {
         speechCompletionTask?.cancel()
         let speechID = turnID
         let speechScope = storage.accountScope
-        voice.speak(text, preferredVoice: storage.loadSettings().preferredVoice)
+        let interrupt: (@MainActor () -> Void)?
+        if usesSignatureVoice && continueListening && continuousActive {
+            interrupt = { [weak self] in self?.interruptToListen() }
+        } else { interrupt = nil }
+        voice.speak(text, preferredVoice: storage.loadSettings().preferredVoice, island: false,
+                    onSpokenInterruption: interrupt)
         guard voice.isSpeaking else { conversationState = .idle; return }
         conversationState = .speaking
         speechCompletionTask = Task { [weak self] in
@@ -1210,7 +1411,8 @@ final class HomeViewModel: ObservableObject {
             }
             guard self.turnID == speechID, self.storage.accountScope == speechScope, !Task.isCancelled else { return }
             self.conversationState = .idle
-            if continueListening, self.continuousActive, UIApplication.shared.applicationState == .active { self.startListening() }
+            if continueListening, self.continuousActive, !self.usesSignatureVoice || self.voice.playbackNotice == nil,
+               UIApplication.shared.applicationState == .active { self.startListening() }
         }
     }
 
@@ -1255,6 +1457,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     func endConversation() {
+        phoneCallTarget = nil
         capturingThought = false
         thoughtDraft = nil
         commitmentReview = nil
@@ -1368,6 +1571,9 @@ final class HomeViewModel: ObservableObject {
                 try await capture.startRecording()
                 guard turnID == activationID, storage.accountScope == scope, !Task.isCancelled else { return }
                 conversationState = .listening
+                if UIApplication.shared.applicationState == .active {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                }
             } catch {
                 guard turnID == activationID, storage.accountScope == scope, !(error is CancellationError) else { return }
                 continuousActive = false
@@ -1485,7 +1691,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     private func isLocalRequest(_ text: String) -> Bool {
-        ConnectedMemoryEngine.isRequest(text) || savedThoughtText(text) != nil
+        IslandVoiceTurn.callTarget(in: text) != nil || ConnectedMemoryEngine.isRequest(text) || savedThoughtText(text) != nil
             || CommitmentCommand.draft(text) != nil || LocalWeatherRequest.recognizes(text)
             || storage.projectResumeAnswer(messages: messages + [Message(role: "user", content: text)]) != nil
             || storage.answerKnownFact(text) != nil
@@ -1540,6 +1746,11 @@ final class HomeViewModel: ObservableObject {
 
     private func respondToLocalRequest(_ text: String, allowSpeech: Bool) -> Bool {
         guard let index = messages.indices.last, messages[index].role == "user" else { return false }
+        if let target = IslandVoiceTurn.callTarget(in: text) {
+            appendPrivateMemoryReply(Message(role: "assistant", content: "I can help call \(target). Review the call to continue."), userIndex: index)
+            phoneCallTarget = target
+            return true
+        }
         let scope = storage.accountScope
         if let thought = savedThoughtText(text) {
             let answer: String
@@ -1579,7 +1790,6 @@ final class HomeViewModel: ObservableObject {
             return true
         }
         guard LocalWeatherRequest.recognizes(text) else { return false }
-        let scope = storage.accountScope
         let weatherTurn = UUID()
         turnID = weatherTurn
         conversationState = .thinking
@@ -1617,7 +1827,14 @@ final class HomeViewModel: ObservableObject {
         var fullText = ""
 
         // Keep the last 40 messages (20 exchanges) to stay within token limits
-        let history = messages.filter { $0.id != streamId && $0.isPrivateRecall != true && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let appHistory = messages.filter { $0.id != streamId && $0.isPrivateRecall != true && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let history: [Message]
+        if let islandHandoffAt {
+            let voiceHistory = IslandVoiceTurn.shared.context(for: storage.accountScope)
+            history = voiceHistory.isEmpty ? appHistory : voiceHistory + appHistory.filter { $0.timestamp >= islandHandoffAt }
+        } else {
+            history = appHistory
+        }
         var trimmed = history.count > 40 ? Array(history.suffix(40)) : history
         if let index = trimmed.lastIndex(where: { $0.role == "user" }) { trimmed[index].content = userText }
 
@@ -1627,6 +1844,8 @@ final class HomeViewModel: ObservableObject {
         ) { [weak self] chunk in
             guard let self = self, self.turnID == thisTurn, self.loadedScope == self.storage.accountScope else { return }
             switch chunk {
+            case .mascotMood:
+                break
             case .memoryReferences(let ids):
                 if let index = self.messages.firstIndex(where: { $0.id == streamId }) {
                     let existing = self.messages[index].memoryReferences ?? []

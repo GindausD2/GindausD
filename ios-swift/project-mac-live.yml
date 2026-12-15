@@ -1,0 +1,41 @@
+include:
+  - project-ios-27.yml
+
+targets:
+  MaxMac:
+    dependencies:
+      - target: MaxMacLiveActivity
+        embed: true
+    info:
+      properties:
+        NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.gindausd.max.mac.recording
+            CFBundleURLSchemes: [max-mac]
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAX_MAC_LIVE_ACTIVITIES"
+  MaxMacLiveActivity:
+    type: app-extension
+    platform: macOS
+    deploymentTarget: '27.3'
+    sources:
+      - Sources/MaxMacLiveActivity
+      - Sources/MaxMac/MacRecordingAttributes.swift
+      - Sources/Max/Components/MaxLogoView.swift
+      - Sources/SharedBrand
+    info:
+      path: Configuration/MaxMacLiveActivity-Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAX_MAC_LIVE_ACTIVITIES"
+        PRODUCT_BUNDLE_IDENTIFIER: com.gindausd.max.mac.liveactivity
+        TARGETED_DEVICE_FAMILY: ''
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        ENABLE_APP_SANDBOX: YES

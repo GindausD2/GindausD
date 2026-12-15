@@ -23,6 +23,7 @@ final class LiveActivityService {
     static let shared = LiveActivityService()
     private init() {
         if let directory = CameraCard.previewDirectory { try? FileManager.default.removeItem(at: directory) }
+        if let directory = ToolCard.navigationDirectory { try? FileManager.default.removeItem(at: directory) }
     }
 
     typealias CameraCard = MaxActivityAttributes.ContentState.CameraCard
@@ -35,6 +36,21 @@ final class LiveActivityService {
     private var currentState = MaxActivityAttributes.ContentState(phase: .idle, snippet: "")
     private var updateTask: Task<Void, Never>?
     private var cardExpiryTask: Task<Void, Never>?
+    private var messageExpiryTask: Task<Void, Never>?
+
+    static var showsVoiceText: Bool {
+        get { UserDefaults.standard.bool(forKey: "max.island.showVoiceText") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "max.island.showVoiceText")
+            if !newValue { shared.clearVoiceText() }
+        }
+    }
+
+    private func clearVoiceText() {
+        var state = currentState
+        state.snippet = ""
+        if state != currentState { push(state) }
+    }
 
     // MARK: - Persistent system-managed session
 
@@ -78,10 +94,26 @@ final class LiveActivityService {
     }
 
     /// Replace an unrelated standby card and await delivery before the intent can suspend.
-    func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "") async {
-        cardExpiryTask?.cancel()
+    func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "",
+                        level: UInt8? = nil, clearCard: Bool = false, isStatus: Bool = false,
+                        thought: MaxActivityAttributes.ContentState.ThoughtCaptureState? = nil) async {
+        if clearCard { cardExpiryTask?.cancel() }
         if let cameraSession { clearCamera(session: cameraSession) }
-        push(.init(phase: phase, snippet: String(text.prefix(160))))
+        let snippet = Self.showsVoiceText || isStatus ? String(text.unicodeScalars.prefix(160)) : ""
+        var state = MaxActivityAttributes.ContentState(phase: phase, snippet: snippet,
+                                                       toolCard: clearCard ? nil : currentState.toolCard)
+        state.thought = thought
+        state.audioLevel = level
+        state.isVoiceSession = phase == .listening || phase == .thinking || phase == .speaking
+        if state != currentState { push(state) }
+        if phase == .ended || phase == .interrupted {
+            messageExpiryTask?.cancel()
+            messageExpiryTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard let self, self.currentState.phase == phase else { return }
+                self.update(phase: .idle)
+            }
+        }
         await updateTask?.value
     }
 
@@ -106,8 +138,17 @@ final class LiveActivityService {
         let clipped = String(snippet.suffix(80))
         var state = currentState
         state.phase = phase
-        state.snippet = clipped
+        state.audioLevel = nil
+        state.isVoiceSession = nil
+        state.snippet = Self.showsVoiceText ? clipped : ""
         push(state)
+    }
+
+    func updateVoiceMeter(_ level: CGFloat, phase: MaxActivityAttributes.ContentState.Phase) {
+        guard currentState.phase == phase, currentState.isVoiceSession != true else { return }
+        var state = currentState
+        state.audioLevel = IslandVoiceTurn.meter(level)
+        if state != currentState { push(state) }
     }
 
     @discardableResult
@@ -184,7 +225,8 @@ final class LiveActivityService {
         push(state)
         if card.reminderStage != .setting {
             cardExpiryTask = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                let delay = card.countdownUntil.map { max(1, $0.timeIntervalSinceNow) } ?? (card.kind == .directions ? 90 : 25)
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 self?.clearToolCard(matching: card)
             }
         }
@@ -243,10 +285,12 @@ final class LiveActivityService {
         cameraSession = nil
         cameraImage = nil
         cardExpiryTask?.cancel()
+        messageExpiryTask?.cancel()
         let pendingUpdate = updateTask
         updateTask?.cancel()
         updateTask = nil
         currentActivity = nil
+        if let url = currentState.toolCard?.navigationImageURL { try? FileManager.default.removeItem(at: url) }
         currentState = .init(phase: .idle, snippet: "")
         Task {
             await pendingUpdate?.value
@@ -258,6 +302,7 @@ final class LiveActivityService {
 
     private func push(_ state: MaxActivityAttributes.ContentState, alert: AlertConfiguration? = nil) {
         guard let activity = currentActivity else { return }
+        if let old = currentState.toolCard?.navigationImageURL, old != state.toolCard?.navigationImageURL { try? FileManager.default.removeItem(at: old) }
         currentState = state
         let version = generation
         let previous = updateTask

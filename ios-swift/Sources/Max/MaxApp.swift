@@ -27,12 +27,15 @@ struct MaxApp: App {
 
     init() {
         configureAppearance()
+        #if DEBUG && targetEnvironment(simulator)
+        if isCapturingDuoScreenshots { return }
+        #endif
         requestNotificationPermission()
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            contentView
                 .environmentObject(authService)
                 .background(WindowAppearance(style: interfaceStyle)
                     .allowsHitTesting(false).accessibilityHidden(true))
@@ -42,6 +45,13 @@ struct MaxApp: App {
                     switch url.host {
                     case "listen":
                         MaxShortcutRequest.enqueue(.voice)
+                    case "type":
+                        MaxShortcutRequest.enqueue(.type)
+                    case "call":
+                        if let id = UUID(uuidString: url.lastPathComponent) { MaxShortcutRequest.enqueue(.call(id)) }
+                    case "reminders":
+                        UserDefaults.standard.set(true, forKey: "max.pendingReminders")
+                        NotificationCenter.default.post(name: .maxOpenReminders, object: nil)
                     case "thought":
                         MaxShortcutRequest.enqueue(.saveThought)
                     case "camera":
@@ -92,6 +102,35 @@ struct MaxApp: App {
     }
 
     // MARK: - Helpers
+
+    @ViewBuilder
+    private var contentView: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if isCapturingDuoScreenshots {
+            HomeView()
+                .task {
+                    let activity = LiveActivityService.shared
+                    if ProcessInfo.processInfo.arguments.contains("--duo-island-screenshot") {
+                        activity.startPersistentSession()
+                        await activity.showIslandTurn(.listening)
+                    } else {
+                        activity.stopPersistentSession()
+                    }
+                }
+        } else {
+            RootView()
+        }
+        #else
+        RootView()
+        #endif
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var isCapturingDuoScreenshots: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("--duo-home-screenshot") || arguments.contains("--duo-island-screenshot")
+    }
+    #endif
 
     private var interfaceStyle: UIUserInterfaceStyle {
         switch appearance {
@@ -236,4 +275,8 @@ struct RootView: View {
     private var showHome: Bool {
         !authService.isDemoExpired && authService.currentUser?.allowsAccess(hasSubscription: store.isSubscribed, at: Date()) == true
     }
+}
+
+extension Notification.Name {
+    static let maxOpenReminders = Notification.Name("max.open.reminders")
 }

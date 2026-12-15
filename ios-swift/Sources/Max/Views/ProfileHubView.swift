@@ -3,6 +3,7 @@ import UIKit
 
 struct ProfileHubView: View {
     @EnvironmentObject private var authService: AuthService
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let onYourDay: () -> Void
     let onIsland: () -> Void
     let onMemory: () -> Void
@@ -12,82 +13,95 @@ struct ProfileHubView: View {
     @State private var preferredName = ""
 
     var body: some View {
-        GeometryReader { geometry in
-            ScrollView(showsIndicators: false) {
+        ScrollView {
+            VStack(spacing: 20) {
+                identityCard
                 VStack(spacing: 0) {
-                    Text("A little more you.")
-                        .font(.system(.title, design: .rounded).weight(.medium))
-                        .tracking(-0.7)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 26)
-                    Text("The things that make Max yours.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 10)
-                    Spacer(minLength: 30)
-                    portrait
-                    Text(displayName.map { "Welcome, \($0)." } ?? "Welcome to Max.")
-                        .font(.title2.weight(.medium))
-                        .tracking(-0.5)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 22)
-                    Label(authService.currentUser?.isDemo == true ? "Three-day demo" : "Your personal space", systemImage: "person.crop.circle")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(.top, 8)
-                    Spacer(minLength: 40)
-                    VStack(spacing: 12) {
-                        HStack(spacing: 12) {
-                            hubButton("Your day", icon: "sun.horizon", action: onYourDay)
-                            hubButton("Dynamic Island", icon: "capsule", action: onIsland)
-                        }
-                        HStack(spacing: 12) {
-                            hubButton("Memory", icon: "brain", action: onMemory)
-                            hubButton("Settings", icon: "slider.horizontal.3", action: onSettings)
-                        }
-                    }
-                    Text("Remember what matters. Leave room for today.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 28)
-                        .padding(.bottom, 26)
+                    hubButton("Your day", subtitle: "Reminders, places and your schedule", icon: "sun.horizon", action: onYourDay)
+                    hubDivider
+                    hubButton("Memory", subtitle: "Review what Max remembers", icon: "brain", action: onMemory)
+                    hubDivider
+                    hubButton("Dynamic Island", subtitle: "Set up voice and the Action Button", icon: "capsule", action: onIsland)
+                    hubDivider
+                    hubButton("Settings", subtitle: "Assistant, appearance and privacy", icon: "slider.horizontal.3", action: onSettings)
                 }
-                .padding(.horizontal, 24)
-                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                .glassCard(cornerRadius: 26, depth: .regular)
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
+            .frame(maxWidth: 540)
+            .frame(maxWidth: .infinity)
         }
         .onAppear(perform: reloadIdentity)
         .onChange(of: authService.currentUser) { _, _ in reloadIdentity() }
         .onChange(of: refreshID) { _, _ in reloadIdentity() }
     }
 
+    private var identityCard: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        return layout {
+            portrait
+            VStack(alignment: .leading, spacing: 4) {
+                Text(displayName.map { "Welcome, \($0)." } ?? "Welcome to Max.")
+                    .font(.system(.title2, design: .rounded).weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if authService.currentUser?.isDemo == true {
+                    Text("Free trial").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .glassCard(cornerRadius: 26, depth: .regular)
+    }
+
     private var portrait: some View {
         Group {
             if let photo {
                 Image(uiImage: photo).resizable().scaledToFill()
-                    .frame(width: 146, height: 146).clipShape(Circle())
+                    .frame(width: 62, height: 62).clipShape(Circle())
             } else {
                 ZStack {
                     Circle().fill(LinearGradient(colors: [Color(hex: "#E1F2F9"), Color(hex: "#C2E1EF")], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    MaxLogoView(width: 62)
-                }.frame(width: 146, height: 146)
+                    MaxLogoView(width: 34)
+                }.frame(width: 62, height: 62)
             }
         }
         .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1.5))
-        .padding(8)
+        .padding(4)
         .overlay(Circle().strokeBorder(Color(hex: "#A2C8D8").opacity(0.28), lineWidth: 0.75))
         .shadow(color: Color(hex: "#84B9CD").opacity(0.12), radius: 24, y: 10)
         .accessibilityHidden(true)
     }
 
-    private func hubButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private var hubDivider: some View { Divider().padding(.leading, 66).accessibilityHidden(true) }
+
+    private func hubButton(_ title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.medium))
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .padding(.horizontal, 6)
-                .glassCard(cornerRadius: 28, interactive: true)
-        }.buttonStyle(.plain).foregroundStyle(.primary)
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.body.weight(.medium))
+                    .frame(width: 38, height: 38)
+                    .background(Color(hex: "#77B5CE").opacity(0.20), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.body.weight(.semibold))
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .accessibilityElement(children: .combine)
     }
 
     private var displayName: String? {

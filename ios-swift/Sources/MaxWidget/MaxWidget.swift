@@ -308,6 +308,7 @@ struct MaxWidget: Widget {
 struct MaxWidgetBundle: WidgetBundle {
     var body: some Widget {
         MaxWidget()
+        SmartRemindersWidget()
     }
 }
 

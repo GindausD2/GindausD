@@ -56,8 +56,26 @@ enum CloudSpeechFallback: Error, Equatable {
 }
 
 @MainActor
-final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
+protocol ReplyPlaying: AnyObject {
+    var isSpeaking: Bool { get }
+    var playbackNotice: String? { get }
+    func speak(_ text: String, preferredVoice: String, island: Bool,
+               onSpokenInterruption: (@MainActor () -> Void)?)
+    func stopSpeaking()
+}
+
+@MainActor
+final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlaying {
     static let shared = VoiceService()
+
+    @Published private(set) var inputLevel: CGFloat = 0
+    @Published private(set) var outputLevel: CGFloat = 0
+    private var meterTask: Task<Void, Never>?
+
+    nonisolated static func normalizedLevel(decibels: Float) -> CGFloat {
+        guard decibels.isFinite else { return 0 }
+        return CGFloat(min(1, max(0, (decibels + 55) / 55)))
+    }
 
     @Published var isRecording: Bool = false
     @Published var isSpeaking: Bool = false
@@ -90,6 +108,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
     private var cloudSpeechTask: Task<Void, Never>?
     private var playbackID = UUID()
     private var audioPlayer: AVAudioPlayer?
+    private var signaturePlayer: SignatureAudioPlayer?
     private var recentCloudSpeech: RecentCloudSpeech?
     private var cloudHapticsTask: Task<Void, Never>?
     private var interruptionSubscriptions: Set<AnyCancellable> = []
@@ -99,15 +118,28 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         speechSynthesizer.delegate = self
         NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .merge(with: NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification))
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+            .receive(on: DispatchQueue.main).sink { [weak self] note in
                 guard let self else { return }
+                if note.name == AVAudioSession.interruptionNotification {
+                    guard note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
+                    if IslandVoiceTurn.shared.isRunning {
+                        IslandVoiceTurn.shared.interrupt()
+                        return
+                    }
+                } else if IslandVoiceTurn.shared.isRunning {
+                    return
+                }
                 // Permission prompts can make the app inactive before a recording exists.
                 if let onThoughtInterruption = self.onThoughtInterruption, self.isRecording {
                     onThoughtInterruption()
                 } else if self.finalizingThought == nil, self.recognitionRequest != nil || self.isRecording {
                     self.stopRecording()
                 }
-                if self.isSpeaking { self.stopSpeaking() }
+                if self.isSpeaking {
+                    let signature = StorageService.shared.loadSettings().voiceProvider == SignatureSpeech.provider
+                    self.stopSpeaking()
+                    if signature { self.playbackNotice = "Playback was interrupted. Tap Max to speak again." }
+                }
             }.store(in: &interruptionSubscriptions)
     }
 
@@ -185,10 +217,20 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         let input = audioEngine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { stopRecording(); throw VoiceError.unavailable }
-        let capturedAudio = island ? nil : VerbatimAudioCapture(inputFormat: format)
+        let capturedAudio = island && !localOnly ? nil : VerbatimAudioCapture(inputFormat: format)
         audioCapture = capturedAudio
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request?.append(buffer)
+            if let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
+                let count = Int(buffer.frameLength)
+                var energy: Float = 0
+                for i in 0..<count { energy += samples[i] * samples[i] }
+                let level = Self.normalizedLevel(decibels: 20 * log10(max(0.000001, sqrt(energy / Float(count)))))
+                Task { @MainActor [weak self] in
+                    guard let self, self.recognitionID == thisRecognition, self.isRecording else { return }
+                    self.inputLevel = self.inputLevel * 0.55 + level * 0.45
+                }
+            }
             if capturedAudio?.append(buffer) == true {
                 Task { @MainActor [weak self] in
                     guard let self, self.recognitionID == thisRecognition, self.isRecording else { return }
@@ -209,6 +251,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         if inputTapInstalled { audioEngine.inputNode.removeTap(onBus: 0); inputTapInstalled = false }
         request.endAudio()
         isRecording = false
+        inputLevel = 0
         await recognitionFinish.wait(timeout: .seconds(1))
         guard recognitionID == id, !Task.isCancelled else { return nil }
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -228,6 +271,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         try? AVAudioSession.sharedInstance().setActive(false)
         recognitionRequest?.endAudio()
         isRecording = false
+        inputLevel = 0
         await recognitionFinish.wait()
         guard recognitionID == finishingID, !Task.isCancelled, StorageService.shared.accountScope == scope else { return nil }
         let preview = transcript
@@ -293,6 +337,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         let partial = audioCapture?.hadConversionFailure == true
         recognitionRequest?.endAudio()
         isRecording = false
+        inputLevel = 0
         if recognitionRequest != nil { await recognitionFinish.wait(timeout: .seconds(1)) }
         guard recognitionID == finishingID, StorageService.shared.accountScope == scope else { return nil }
         let savedTranscript = transcript
@@ -316,12 +361,14 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         recognitionTask = nil
         recognitionRequest = nil
         isRecording = false
+        inputLevel = 0
         try? AVAudioSession.sharedInstance().setActive(false)
     }
 
     // MARK: - Speech Synthesis
 
-    func speak(_ text: String, preferredVoice: String = "female", island: Bool = false) {
+    func speak(_ text: String, preferredVoice: String = "female", island: Bool = false,
+               onSpokenInterruption: (@MainActor () -> Void)? = nil) {
         stopSpeaking()
 
         let clean = ReplyText.speech(text)
@@ -329,7 +376,12 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
 
         let settings = StorageService.shared.loadSettings()
         let scope = StorageService.shared.accountScope
-        guard (settings.voiceProvider ?? "openai") == "openai" else {
+        let signature = settings.voiceProvider == SignatureSpeech.provider
+        if signature && !SignatureSpeech.enabled {
+            playbackNotice = "Signature voice is unavailable in this build. Your reply is still here."
+            return
+        }
+        if settings.voiceProvider == "device" {
             speakOnDevice(clean, preferredVoice: preferredVoice)
             return
         }
@@ -344,7 +396,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
             fallback = nil
         }
         if let fallback {
-            if !StoreKitService.shared.isSubscribed {
+            if !signature && !StoreKitService.shared.isSubscribed {
                 playbackNotice = fallback.notice
                 speakOnDevice(clean, preferredVoice: preferredVoice)
             } else {
@@ -353,8 +405,8 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
             return
         }
 
-        let selected = settings.openAIVoice == "cedar" ? "cedar" : "marin"
-        if let audio = recentCloudSpeech?.audio(scope: scope, voice: selected, text: clean) {
+        let selected = signature ? SignatureSpeech.provider : (settings.openAIVoice == "cedar" ? "cedar" : "marin")
+        if !signature, let audio = recentCloudSpeech?.audio(scope: scope, voice: selected, text: clean) {
             do {
                 try playCloudAudio(audio, attempt: playbackID)
                 return
@@ -392,6 +444,24 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
                     throw CancellationError()
                 }
                 request.setValue(consent, forHTTPHeaderField: AIProcessingConsent.header)
+                if signature {
+                    let player = SignatureAudioPlayer(onLevel: { [weak self] level in
+                        guard let self, self.playbackID == attempt else { return }
+                        self.outputLevel = self.outputLevel * 0.35 + level * 0.65
+                    }, onInterruption: onSpokenInterruption)
+                    self.signaturePlayer = player
+                    request.timeoutInterval = 120
+                    try await SignatureSpeech.receive(request) { data in
+                        guard self.playbackID == attempt, StorageService.shared.accountScope == scope,
+                              StorageService.shared.allowsCloudAI(scope: scope),
+                              UIApplication.shared.applicationState == .active || island else { throw CancellationError() }
+                        try await player.enqueue(data)
+                        self.isPreparingSpeech = false
+                    }
+                    try await player.drain()
+                    if self.playbackID == attempt { self.stopSpeaking() }
+                    return
+                }
                 let (data, response) = try await URLSession.shared.data(for: request)
                 try Task.checkCancellation()
                 guard self.playbackID == attempt, StorageService.shared.accountScope == scope,
@@ -418,6 +488,17 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
                 try self.playCloudAudio(data, attempt: attempt)
                 self.recentCloudSpeech = RecentCloudSpeech(scope: scope, voice: selected, text: clean, data: data)
             } catch {
+                if signature {
+                    guard self.playbackID == attempt else { return }
+                    self.stopSpeaking()
+                    guard !(error is CancellationError), StorageService.shared.accountScope == scope else { return }
+                    self.playbackNotice = "Signature voice couldn’t play. You can still read your reply."
+                    if case SignatureSpeechError.response(402, let code) = error {
+                        if code == "demo_expired" { AuthService.shared.markDemoExpired() }
+                        if code == "subscription_required" { await StoreKitService.shared.refreshEntitlements() }
+                    }
+                    return
+                }
                 guard !Task.isCancelled, self.playbackID == attempt,
                       StorageService.shared.accountScope == scope,
                       (UIApplication.shared.applicationState == .active || island) else { return }
@@ -437,11 +518,21 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
         try audioSession.setActive(true)
         let player = try AVAudioPlayer(data: data)
         player.delegate = self
+        player.isMeteringEnabled = true
         player.prepareToPlay()
         guard player.play() else { throw URLError(.cannotDecodeContentData) }
         audioPlayer = player
         isSpeaking = true
         isPreparingSpeech = false
+        meterTask?.cancel()
+        meterTask = Task { @MainActor [weak self, weak player] in
+            while !Task.isCancelled, let self, let player, player.isPlaying, self.playbackID == attempt {
+                player.updateMeters()
+                let level = Self.normalizedLevel(decibels: player.averagePower(forChannel: 0))
+                self.outputLevel = self.outputLevel * 0.45 + level * 0.55
+                do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
+            }
+        }
         cloudHapticsTask = Task { @MainActor [weak self, weak player] in
             while !Task.isCancelled, let self, player?.isPlaying == true, self.playbackID == attempt {
                 if UIApplication.shared.applicationState == .active,
@@ -502,8 +593,11 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing {
 
     func stopSpeaking() {
         playbackID = UUID()
+        meterTask?.cancel(); meterTask = nil
+        outputLevel = 0
         cloudSpeechTask?.cancel(); cloudSpeechTask = nil
         cloudHapticsTask?.cancel(); cloudHapticsTask = nil
+        signaturePlayer?.stop(); signaturePlayer = nil
         audioPlayer?.stop(); audioPlayer = nil
         isPreparingSpeech = false; playbackNotice = nil
         currentUtterance = nil
@@ -543,8 +637,8 @@ extension VoiceService: AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange, utterance: AVSpeechUtterance) {
         Task { @MainActor in
-            guard self.currentUtterance === utterance, self.isSpeaking,
-                  UIApplication.shared.applicationState == .active,
+            guard self.currentUtterance === utterance, self.isSpeaking else { return }
+            guard UIApplication.shared.applicationState == .active,
                   StorageService.shared.loadSettings().speakingHapticsEnabled ?? true else { return }
             let now = ProcessInfo.processInfo.systemUptime
             guard now - self.lastHapticAt >= 0.65 else { return }

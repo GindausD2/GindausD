@@ -76,6 +76,17 @@ enum ThoughtAlertScheduler {
         }
     }
 
+    static func requirePreauthorizedAlarm() throws {
+        #if os(iOS) && canImport(AlarmKit)
+        guard #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac else {
+            throw ThoughtAlertError.alarmsUnavailable
+        }
+        guard AlarmManager.shared.authorizationState == .authorized else { throw ThoughtAlertError.alarmPermission }
+        #else
+        throw ThoughtAlertError.alarmsUnavailable
+        #endif
+    }
+
     static func hasAlarm(id: UUID) throws -> Bool {
         #if os(iOS) && canImport(AlarmKit)
         guard #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac else {

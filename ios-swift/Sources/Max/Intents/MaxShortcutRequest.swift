@@ -4,11 +4,13 @@ import Foundation
 /// Requests never bypass Home's access gate or start a microphone in the background.
 @MainActor
 enum MaxShortcutRequest {
-    enum Action: Equatable { case voice, island, camera, saveThought }
+    enum Action: Equatable { case voice, island, camera, saveThought, type, call(UUID) }
     private static let voiceKey = "max.pendingVoiceActivation"
     private static let thoughtKey = "max.pendingThoughtCapture"
     private static let islandKey = "max.pendingIslandActivation"
     private static let cameraKey = "max.pendingCameraActivation"
+    private static let typeKey = "max.pendingTypeActivation"
+    private static let callKey = "max.pendingCallActivation"
     private static let requestedAtKey = "max.shortcutRequestedAt"
     private static let lifetime: TimeInterval = 5 * 60
 
@@ -19,6 +21,8 @@ enum MaxShortcutRequest {
         case .island: defaults.set(true, forKey: islandKey)
         case .camera: defaults.set(true, forKey: cameraKey)
         case .saveThought: defaults.set(true, forKey: thoughtKey)
+        case .type: defaults.set(true, forKey: typeKey)
+        case .call(let id): defaults.set(id.uuidString, forKey: callKey)
         }
         defaults.set(now, forKey: requestedAtKey)
         if notify { NotificationCenter.default.post(name: .maxWidgetActivate, object: nil) }
@@ -36,6 +40,8 @@ enum MaxShortcutRequest {
         else if defaults.bool(forKey: islandKey) { action = .island }
         else if defaults.bool(forKey: cameraKey) { action = .camera }
         else if defaults.bool(forKey: thoughtKey) { action = .saveThought }
+        else if defaults.bool(forKey: typeKey) { action = .type }
+        else if let rawID = defaults.string(forKey: callKey), let id = UUID(uuidString: rawID) { action = .call(id) }
         else { return nil }
         clear(defaults: defaults)
         return action
@@ -51,6 +57,8 @@ enum MaxShortcutRequest {
         defaults.removeObject(forKey: voiceKey)
         defaults.removeObject(forKey: islandKey)
         defaults.removeObject(forKey: cameraKey)
+        defaults.removeObject(forKey: typeKey)
+        defaults.removeObject(forKey: callKey)
         defaults.removeObject(forKey: thoughtKey)
         defaults.removeObject(forKey: requestedAtKey)
     }

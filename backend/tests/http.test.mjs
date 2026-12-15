@@ -61,3 +61,15 @@ test('HTTP client disconnect cancels the upstream stream', async t => {
   await response.body.getReader().read(); controller.abort();
   await Promise.race([cancellation, new Promise((_, reject) => { const timer = setTimeout(() => reject(Error('upstream was not cancelled')), 2000); timer.unref(); })]);
 });
+
+test('a broken upstream PCM transfer cannot appear to complete successfully', async t => {
+  let upstream;
+  const { base } = await serve(t, async () => new Response(new ReadableStream({
+    start(controller) { upstream = controller; controller.enqueue(Uint8Array.of(1, 0, 2, 0)); },
+  }), { headers: { 'Content-Type': 'audio/pcm' } }));
+  const response = await fetch(base + '/v1/speech');
+  const reader = response.body.getReader();
+  assert.equal((await reader.read()).value.length, 4);
+  upstream.error(new Error('generation stopped'));
+  await assert.rejects(reader.read());
+});
