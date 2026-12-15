@@ -80,7 +80,7 @@ struct MacCursorMark: View {
                 // Draw the arrow into the ring. Its tip is the exact frame center.
                 CursorPointer()
                     .fill(.white)
-                    .overlay { CursorPointer().stroke(.black.opacity(0.85), lineWidth: 0.75) }
+                    .overlay { CursorPointer().stroke(.black.opacity(0.85), lineWidth: 0.5) }
             }
         }
         .frame(width: CursorGeometry.size.width, height: CursorGeometry.size.height)
@@ -90,17 +90,19 @@ struct MacCursorMark: View {
 
 private struct CursorPointer: Shape {
     func path(in rect: CGRect) -> Path {
-        let x = rect.midX
-        let y = rect.midY
-        return Path { path in
-            path.move(to: CGPoint(x: x, y: y))
-            path.addLine(to: CGPoint(x: x + 8.5, y: y + 4))
-            path.addLine(to: CGPoint(x: x + 4.7, y: y + 4.8))
-            path.addLine(to: CGPoint(x: x + 6.2, y: y + 8.1))
-            path.addLine(to: CGPoint(x: x + 4.6, y: y + 8.7))
-            path.addLine(to: CGPoint(x: x + 3.1, y: y + 5.4))
-            path.addLine(to: CGPoint(x: x + 0.9, y: y + 7.8))
+        let pointer = Path { path in
+            path.move(to: .zero)
+            path.addLine(to: CGPoint(x: 8.5, y: 4))
+            path.addLine(to: CGPoint(x: 4.7, y: 4.8))
+            path.addLine(to: CGPoint(x: 6.2, y: 8.1))
+            path.addLine(to: CGPoint(x: 4.6, y: 8.7))
+            path.addLine(to: CGPoint(x: 3.1, y: 5.4))
+            path.addLine(to: CGPoint(x: 0.9, y: 7.8))
             path.closeSubpath()
         }
+        // Scale around the tip, then align it with the center of the glacier-blue ring.
+        let placement = CGAffineTransform(translationX: rect.midX, y: rect.midY)
+            .scaledBy(x: 0.55, y: 0.55)
+        return pointer.applying(placement)
     }
 }
