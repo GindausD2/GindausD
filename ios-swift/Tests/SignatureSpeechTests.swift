@@ -112,7 +112,8 @@ final class SignatureSpeechTests: XCTestCase {
         XCTAssertTrue(storage.setCloudAIAllowed(true, scope: scope))
         let capture = TestVoiceCapture()
         let playback = RecordedReplies()
-        let model = HomeViewModel(capture: capture, playback: playback, replies: playback)
+        let model = HomeViewModel(capture: capture, playback: playback, replies: playback,
+                                  isForeground: { true }, signaturePreviewEnabled: true)
         model.loadMessages()
         defer { model.endConversation() }
 
@@ -120,7 +121,7 @@ final class SignatureSpeechTests: XCTestCase {
             let limit = ContinuousClock.now + .seconds(12)
             while !ready(), ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(25)) }
             _ = try XCTUnwrap(ready() ? true : nil,
-                "phase=\(model.conversationState) foreground=\(UIApplication.shared.applicationState == .active) audibleTurn=\(playback.audibleTurn) playback=\(playback.playbackNotice ?? "ok")",
+                "phase=\(model.conversationState) audibleTurn=\(playback.audibleTurn) playback=\(playback.playbackNotice ?? "ok")",
                 line: line)
         }
 
@@ -133,14 +134,10 @@ final class SignatureSpeechTests: XCTestCase {
         capture.result = "Could we slow down?"
         capture.onUtteranceEnd?()
         try await waitFor { playback.audibleTurn == 2 }
-        if SignatureSpeech.enabled {
-            let interrupt = try XCTUnwrap(playback.interrupt)
-            interrupt()
-            try await waitFor { model.conversationState == .listening }
-            XCTAssertFalse(playback.isSpeaking)
-        } else {
-            try await waitFor { model.conversationState == .listening }
-        }
+        let interrupt = try XCTUnwrap(playback.interrupt)
+        interrupt()
+        try await waitFor { model.conversationState == .listening }
+        XCTAssertFalse(playback.isSpeaking)
         XCTAssertEqual(model.messages.map(\.role), ["user", "assistant", "user", "assistant"])
         XCTAssertNil(playback.playbackNotice)
     }

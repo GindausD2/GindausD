@@ -1168,6 +1168,8 @@ final class HomeViewModel: ObservableObject {
     private let claude: any ReplyStreaming
     private let voice: any ReplyPlaying
     private let capture: any VoiceCapturing
+    private let isForeground: @MainActor () -> Bool
+    private let signaturePreviewEnabled: Bool
     private var voiceSubscriptions = Set<AnyCancellable>()
     private var voiceInputTask: Task<Void, Never>?
     private var dictationBaseDraft = ""
@@ -1183,7 +1185,11 @@ final class HomeViewModel: ObservableObject {
     private var conversationStartedAt: Date = Date()
 
     init(capture: (any VoiceCapturing)? = nil, playback: (any ReplyPlaying)? = nil,
-         replies: (any ReplyStreaming)? = nil) {
+         replies: (any ReplyStreaming)? = nil,
+         isForeground: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
+         signaturePreviewEnabled: Bool? = nil) {
+        self.isForeground = isForeground
+        self.signaturePreviewEnabled = signaturePreviewEnabled ?? SignatureSpeech.enabled
         self.claude = replies ?? ClaudeService.shared
         self.voice = playback ?? VoiceService.shared
         let capture = capture ?? VoiceService.shared
@@ -1381,11 +1387,11 @@ final class HomeViewModel: ObservableObject {
     }
 
     var usesSignatureVoice: Bool {
-        SignatureSpeech.enabled && storage.loadSettings().voiceProvider == SignatureSpeech.provider
+        signaturePreviewEnabled && storage.loadSettings().voiceProvider == SignatureSpeech.provider
     }
 
     private func interruptToListen() {
-        guard conversationState == .speaking, continuousActive, UIApplication.shared.applicationState == .active else { return }
+        guard conversationState == .speaking, continuousActive, isForeground() else { return }
         speechCompletionTask?.cancel()
         voice.stopSpeaking()
         conversationState = .idle
@@ -1412,7 +1418,7 @@ final class HomeViewModel: ObservableObject {
             guard self.turnID == speechID, self.storage.accountScope == speechScope, !Task.isCancelled else { return }
             self.conversationState = .idle
             if continueListening, self.continuousActive, !self.usesSignatureVoice || self.voice.playbackNotice == nil,
-               UIApplication.shared.applicationState == .active { self.startListening() }
+               self.isForeground() { self.startListening() }
         }
     }
 
