@@ -131,7 +131,11 @@ targets:
   MaxMac:
     type: application
     platform: macOS
-    sources: [Sources/MaxMac, Sources/MaxThoughts]
+    sources:
+      - Sources/MaxMac
+      - Sources/MaxThoughts
+      - Sources/SharedBrand
+      - Sources/Max/Components/MaxLogoView.swift
     info:
       path: Configuration/MaxMac-Info.plist
       properties:

@@ -105,6 +105,10 @@ jobs:
         run: |
           xcrun swiftc Sources/MaxMac/WindowTextRecognition.swift scripts/WindowTextRecognitionRegression.swift -o "$RUNNER_TEMP/max-window-text"
           "$RUNNER_TEMP/max-window-text"
+      - name: Verify Max cursor geometry
+        run: |
+          xcrun swiftc Sources/MaxMac/CursorGeometry.swift scripts/CursorGeometryRegression.swift -o "$RUNNER_TEMP/max-cursor-geometry"
+          "$RUNNER_TEMP/max-cursor-geometry"
       - name: Build native Max Mac companion
         run: |
           xcodebuild -project Max.xcodeproj -scheme MaxMac -configuration Debug \

@@ -1,13 +1,15 @@
 import SwiftUI
 
 @main
+@MainActor
 struct MaxMacApp: App {
+    @StateObject private var guidance = MacLiveGuidance()
     @StateObject private var thoughts = ThoughtStore()
     @State private var showMeeting = false
     @State private var showWindowText = false
 
     var body: some Scene {
-        WindowGroup("Max") {
+        WindowGroup("Max", id: "max-main") {
             ThoughtsView(store: thoughts, scope: "device")
                 .tint(Color(red: 0.23, green: 0.52, blue: 0.68))
                 .frame(minWidth: 340, minHeight: 410)
@@ -26,5 +28,10 @@ struct MaxMacApp: App {
                     }
                 }
         }
+
+        MenuBarExtra("Max", systemImage: "cursorarrow.rays") {
+            MacLiveGuidancePanel(guidance: guidance)
+        }
+        .menuBarExtraStyle(.window)
     }
 }
