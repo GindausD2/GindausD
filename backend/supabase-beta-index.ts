@@ -9,6 +9,8 @@ let publicKeys: Record<string, string> = {};
 try { publicKeys = JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS') ?? '{}'); } catch { /* Legacy runtime fallback below. */ }
 
 const env = {
+  MAX_QWEN_WORKER_URL: Deno.env.get('MAX_QWEN_WORKER_URL'),
+  MAX_QWEN_WORKER_TOKEN: Deno.env.get('MAX_QWEN_WORKER_TOKEN'),
   OPENAI_API_KEY: Deno.env.get('OPENAI_API_KEY') ?? '',
   OPENAI_TRANSCRIBE_MODEL: Deno.env.get('OPENAI_TRANSCRIBE_MODEL') ?? 'gpt-transcribe',
   OPENAI_VOICE_MODEL: Deno.env.get('OPENAI_VOICE_MODEL') ?? 'gpt-realtime-2.1-mini',

@@ -533,7 +533,14 @@ private struct AssistantSheet: View {
                     if settings.voiceEnabled {
                         Picker("Spoken replies", selection: Binding(get: { settings.voiceProvider ?? "openai" }, set: { settings.voiceProvider = $0; onSave() })) {
                             Text("Max voice").tag("openai")
+                            if SignatureSpeech.enabled || settings.voiceProvider == SignatureSpeech.provider {
+                                Text("Max signature voice (preview)").tag(SignatureSpeech.provider)
+                            }
                             Text("iPhone voice").tag("device")
+                        }
+                        if settings.voiceProvider == SignatureSpeech.provider {
+                            Text("Max sends the reply text to its private Qwen voice service. If playback is unavailable, the reply stays on screen. In continuous conversation, speak over Max or tap the orb to take your turn.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         if (settings.voiceProvider ?? "openai") == "openai" {
                             Picker("Voice style", selection: Binding(get: { settings.openAIVoice ?? "marin" }, set: { settings.openAIVoice = $0; onSave() })) {
@@ -543,14 +550,16 @@ private struct AssistantSheet: View {
                             Text("Max’s voice is AI-generated. Up to 3,000 characters per UTC day; longer replies and unavailable voice use your iPhone voice.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        Picker(selection: $settings.preferredVoice) {
-                            Text("Female").tag("female")
-                            Text("Male").tag("male")
-                        } label: {
-                            Label("iPhone fallback voice", systemImage: "waveform")
+                        if settings.voiceProvider != SignatureSpeech.provider {
+                            Picker(selection: $settings.preferredVoice) {
+                                Text("Female").tag("female")
+                                Text("Male").tag("male")
+                            } label: {
+                                Label("iPhone fallback voice", systemImage: "waveform")
+                            }
+                            .tint(Color(hex: "#315E73"))
+                            .onChange(of: settings.preferredVoice) { _, _ in onSave() }
                         }
-                        .tint(Color(hex: "#315E73"))
-                        .onChange(of: settings.preferredVoice) { _, _ in onSave() }
                     }
                 } header: { Text("Preferences") }
             }

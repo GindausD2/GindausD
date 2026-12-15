@@ -1,0 +1,17 @@
+{
+  "transport": "loopback HTTP, live MLX model, fixture account and quota",
+  "invalid_session_status": 401,
+  "first": {
+    "first_pcm_s": 0.852,
+    "total_s": 2.155,
+    "audio_s": 3.2,
+    "chunks": 10
+  },
+  "interrupted_after_audio": true,
+  "following": {
+    "first_pcm_s": 0.626,
+    "total_s": 2.049,
+    "audio_s": 2.96,
+    "chunks": 10
+  }
+}

@@ -2,6 +2,7 @@ import { authorizeMax, requireAIConsent, apiError, readJSON } from './access.mjs
 import { createAppleSubscriptionVerifier, SubscriptionUnavailable } from './apple-subscriptions.mjs';
 import { realtimeSpeech } from './realtime-speech.mjs';
 import { safeProviderCode } from './provider-errors.mjs';
+import { QWEN_VOICE, qwenWorker, streamQwen } from './qwen-speech.mjs';
 
 export function createCompanionAPI({ env = process.env, fetchImpl = fetch, now = Date.now,
   verifyPaid = createAppleSubscriptionVerifier({ env, now }), speak = realtimeSpeech, log = console.error } = {}) {
@@ -13,9 +14,11 @@ export function createCompanionAPI({ env = process.env, fetchImpl = fetch, now =
     if (parsed.error) return parsed.error;
     const body = parsed.body;
     const speech = path === '/v1/speech';
-    if (speech && (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 1000 || !['marin', 'cedar'].includes(body.voice))) return apiError(400, 'Use a supported voice and up to 1,000 characters.');
-    if (speech && !env.OPENAI_API_KEY?.trim()) return apiError(503, 'Max voice is not connected yet.');
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(45000)]);
+    const signature = speech && body.voice === QWEN_VOICE;
+    if (speech && (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 1000 || !['marin', 'cedar', QWEN_VOICE].includes(body.voice))) return apiError(400, 'Use a supported voice and up to 1,000 characters.');
+    const worker = signature ? qwenWorker(env) : null;
+    if (speech && (signature ? !worker : !env.OPENAI_API_KEY?.trim())) return apiError(503, 'Max voice is not connected yet.');
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(signature ? 120000 : 45000)]);
     try {
       const access = await authorizeMax({ request, env, fetchImpl, verifyPaid, now, signal,
         ...(speech ? {} : { proof: body.signedTransaction ?? '' }) });
@@ -32,8 +35,11 @@ export function createCompanionAPI({ env = process.env, fetchImpl = fetch, now =
       });
       if (!quota.ok) return apiError(503, 'Max voice is temporarily unavailable.');
       const allowed = await quota.json();
-      if (allowed === false) return apiError(429, 'Your Max voice limit has been reached. The iPhone voice is still available.', 'voice_limit');
+      if (allowed === false) return apiError(429, signature
+        ? 'Your Max voice limit has been reached.'
+        : 'Your Max voice limit has been reached. The iPhone voice is still available.', 'voice_limit');
       if (allowed !== true) return apiError(503, 'Max voice is temporarily unavailable.');
+      if (signature) return await streamQwen({ worker, text: body.text, fetchImpl, signal });
       const wav = await speak({ text: body.text, voice: body.voice, env, signal });
       return new Response(wav, { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' } });
     } catch (error) {

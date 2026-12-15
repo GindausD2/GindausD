@@ -119,7 +119,13 @@ private struct AccumulatedToolCall {
 // MARK: - Claude Service
 
 @MainActor
-final class ClaudeService {
+protocol ReplyStreaming {
+    func streamMessage(messages: [Message], imageData: Data?,
+                       onChunk: @escaping @MainActor @Sendable (StreamChunk) -> Void) -> Task<Void, Never>
+}
+
+@MainActor
+final class ClaudeService: ReplyStreaming {
     static let shared = ClaudeService()
 
 

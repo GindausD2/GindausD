@@ -1,0 +1,18 @@
+{
+  "transcript": "Hey, I'm Max. Take a breath. We have a little time, and I think we can figure this out together.",
+  "description": "An original young adult masculine voice, conversational American English. A warm mid-low register with a little brightness in the vowels, gentle consonants, clear diction and an easy smile. Sound attentive, curious and quietly confident. Use a small natural breath between thoughts. Vary the pace and let the final words settle.",
+  "seed": 1477,
+  "sha256": "985d8392569a7636049693e4d2bc086489b53020c4b339d0a3da905f0738b94e",
+  "model_load_s": 7.108,
+  "file": "max-v1.wav",
+  "seconds": 6.72,
+  "first_audio_s": 11.25,
+  "total_s": 11.25,
+  "real_time_factor": 1.674,
+  "longest_chunk_gap_s": 0,
+  "rms_dbfs": -24.92,
+  "peak_dbfs": -3.61,
+  "clipped_samples": 0,
+  "mlx_peak_gb": 7.596,
+  "process_peak_gb": 0.902
+}

@@ -151,7 +151,12 @@ targets:
   MaxTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - Tests
+      - path: ../voice/review/welcome.wav
+        buildPhase: resources
+      - path: ../voice/review/concern.wav
+        buildPhase: resources
     dependencies:
       - target: Max
     settings:

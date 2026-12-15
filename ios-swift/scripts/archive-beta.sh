@@ -6,14 +6,16 @@ project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_root"
 
 distribution=internal-beta
+voice_preview=NO
 case "${1:-ios}" in
   ios) scheme=Max; destination='generic/platform=iOS' ;;
+  ios-qwen-preview) scheme=Max; destination='generic/platform=iOS'; voice_preview=YES ;;
   ios-app-store) scheme=Max; destination='generic/platform=iOS'; distribution=app-store ;;
   watchos) scheme=MaxWatch; destination='generic/platform=watchOS' ;;
   macos) scheme=MaxMac; destination='generic/platform=macOS' ;;
-  *) echo "Usage: $0 [ios|ios-app-store|watchos|macos]"; exit 2 ;;
+  *) echo "Usage: $0 [ios|ios-qwen-preview|ios-app-store|watchos|macos]"; exit 2 ;;
 esac
-if [[ $# -gt 1 ]]; then echo "Usage: $0 [ios|ios-app-store|watchos|macos]"; exit 2; fi
+if [[ $# -gt 1 ]]; then echo "Usage: $0 [ios|ios-qwen-preview|ios-app-store|watchos|macos]"; exit 2; fi
 
 for tool in xcodebuild xcodegen python3 codesign; do
   command -v "$tool" >/dev/null || { echo "Install $tool on your Mac first."; exit 1; }
@@ -32,6 +34,7 @@ bash scripts/generate-project.sh
 xcodebuild -project Max.xcodeproj -scheme "$scheme" -configuration Release \
   -destination "$destination" -archivePath "$archive" \
   DEVELOPMENT_TEAM="$MAX_APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$MAX_BUILD_NUMBER" \
+  MAX_QWEN_VOICE_PREVIEW="$voice_preview" \
   -allowProvisioningUpdates archive
 
 python3 scripts/verify_beta_archive.py "$archive" "$scheme" "$MAX_BUILD_NUMBER" --distribution "$distribution"

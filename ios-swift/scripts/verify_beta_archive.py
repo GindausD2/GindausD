@@ -46,6 +46,9 @@ def verify(archive, scheme, build_number, distribution="internal-beta"):
 
     if scheme == "Max":
         if distribution == "app-store":
+            voice_preview = str(info.get("MAX_QWEN_VOICE_PREVIEW", "")).lower()
+            require(voice_preview not in {"yes", "true", "1"},
+                    "Signature voice preview requires a TestFlight Internal Only archive.")
             require(info.get("MAX_API_BASE_URL") == PRODUCTION_API,
                     "App Store archive must use the Max production API.")
         else:

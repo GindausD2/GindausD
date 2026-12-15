@@ -53,6 +53,17 @@ class ArchiveVerificationTests(unittest.TestCase):
         self.write(self.app / "Info.plist", self.info)
         verify(self.archive, "Max", "12", distribution="app-store")
 
+    def test_rejects_signature_voice_preview_in_app_store_archive(self):
+        self.info.update(MAX_API_BASE_URL=PRODUCTION_API, MAX_QWEN_VOICE_PREVIEW="YES")
+        self.write(self.app / "Info.plist", self.info)
+        with self.assertRaisesRegex(ValueError, "TestFlight Internal Only"):
+            verify(self.archive, "Max", "12", distribution="app-store")
+
+    def test_accepts_signature_voice_preview_in_beta_archive(self):
+        self.info["MAX_QWEN_VOICE_PREVIEW"] = "YES"
+        self.write(self.app / "Info.plist", self.info)
+        verify(self.archive, "Max", "12")
+
     def test_rejects_beta_backend_in_app_store_archive(self):
         with self.assertRaisesRegex(ValueError, "production API"):
             verify(self.archive, "Max", "12", distribution="app-store")

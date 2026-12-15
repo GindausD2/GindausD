@@ -1165,8 +1165,8 @@ final class HomeViewModel: ObservableObject {
     private var capturingThought = false
 
     private let storage = StorageService.shared
-    private let claude  = ClaudeService.shared
-    private let voice   = VoiceService.shared
+    private let claude: any ReplyStreaming
+    private let voice: any ReplyPlaying
     private let capture: any VoiceCapturing
     private var voiceSubscriptions = Set<AnyCancellable>()
     private var voiceInputTask: Task<Void, Never>?
@@ -1182,7 +1182,10 @@ final class HomeViewModel: ObservableObject {
     private var currentConversationId: String = UUID().uuidString
     private var conversationStartedAt: Date = Date()
 
-    init(capture: (any VoiceCapturing)? = nil) {
+    init(capture: (any VoiceCapturing)? = nil, playback: (any ReplyPlaying)? = nil,
+         replies: (any ReplyStreaming)? = nil) {
+        self.claude = replies ?? ClaudeService.shared
+        self.voice = playback ?? VoiceService.shared
         let capture = capture ?? VoiceService.shared
         self.capture = capture
         capture.transcriptUpdates.sink { [weak self] text in
@@ -1362,6 +1365,10 @@ final class HomeViewModel: ObservableObject {
 
     func handleOrbTap() {
         if isDictating { handleMicTap(); return }
+        if usesSignatureVoice && continuousActive && conversationState == .speaking {
+            interruptToListen()
+            return
+        }
         guard conversationState == .idle, !startingVoice, !isTranscribing else {
             handleVoiceTap()
             return
@@ -1373,11 +1380,28 @@ final class HomeViewModel: ObservableObject {
         playSpeech(reply?.content ?? "Hi, I'm Max. I'm here. What's on your mind?")
     }
 
+    var usesSignatureVoice: Bool {
+        SignatureSpeech.enabled && storage.loadSettings().voiceProvider == SignatureSpeech.provider
+    }
+
+    private func interruptToListen() {
+        guard conversationState == .speaking, continuousActive, UIApplication.shared.applicationState == .active else { return }
+        speechCompletionTask?.cancel()
+        voice.stopSpeaking()
+        conversationState = .idle
+        startListening()
+    }
+
     private func playSpeech(_ text: String, continueListening: Bool = false) {
         speechCompletionTask?.cancel()
         let speechID = turnID
         let speechScope = storage.accountScope
-        voice.speak(text, preferredVoice: storage.loadSettings().preferredVoice)
+        let interrupt: (@MainActor () -> Void)?
+        if usesSignatureVoice && continueListening && continuousActive {
+            interrupt = { [weak self] in self?.interruptToListen() }
+        } else { interrupt = nil }
+        voice.speak(text, preferredVoice: storage.loadSettings().preferredVoice, island: false,
+                    onSpokenInterruption: interrupt)
         guard voice.isSpeaking else { conversationState = .idle; return }
         conversationState = .speaking
         speechCompletionTask = Task { [weak self] in
@@ -1387,7 +1411,8 @@ final class HomeViewModel: ObservableObject {
             }
             guard self.turnID == speechID, self.storage.accountScope == speechScope, !Task.isCancelled else { return }
             self.conversationState = .idle
-            if continueListening, self.continuousActive, UIApplication.shared.applicationState == .active { self.startListening() }
+            if continueListening, self.continuousActive, !self.usesSignatureVoice || self.voice.playbackNotice == nil,
+               UIApplication.shared.applicationState == .active { self.startListening() }
         }
     }
 
