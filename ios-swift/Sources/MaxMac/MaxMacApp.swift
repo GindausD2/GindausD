@@ -4,6 +4,7 @@ import SwiftUI
 struct MaxMacApp: App {
     @StateObject private var thoughts = ThoughtStore()
     @State private var showMeeting = false
+    @State private var showWindowText = false
 
     var body: some Scene {
         WindowGroup("Max") {
@@ -13,10 +14,12 @@ struct MaxMacApp: App {
                 .onOpenURL { MacRecordingActivity.handle($0) }
                 .task { await MacRecordingActivity.dismissOrphanedActivities() }
                 .toolbar {
+                    Button("Read a window", systemImage: "text.viewfinder") { showWindowText = true }
                     if #available(macOS 26.0, *) {
                         Button("Meeting Notes", systemImage: "waveform") { showMeeting = true }
                     }
                 }
+                .sheet(isPresented: $showWindowText) { WindowTextView() }
                 .sheet(isPresented: $showMeeting) {
                     if #available(macOS 26.0, *) {
                         MeetingCaptureView(store: thoughts, scope: "device")

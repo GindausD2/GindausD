@@ -149,6 +149,10 @@ jobs:
         run: |
           swiftc Sources/MaxMac/MeetingAudioTimeline.swift scripts/MeetingAudioTimelineRegression.swift -o "$RUNNER_TEMP/max-meeting-timeline"
           "$RUNNER_TEMP/max-meeting-timeline"
+      - name: Verify Mac window text recognition
+        run: |
+          xcrun swiftc Sources/MaxMac/WindowTextRecognition.swift scripts/WindowTextRecognitionRegression.swift -o "$RUNNER_TEMP/max-window-text"
+          "$RUNNER_TEMP/max-window-text"
       - name: Build native Max Mac companion
         run: |
           xcodebuild -project Max.xcodeproj -scheme MaxMac -configuration Debug \
