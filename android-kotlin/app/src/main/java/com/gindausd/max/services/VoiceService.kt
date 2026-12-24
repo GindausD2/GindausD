@@ -18,7 +18,7 @@ import java.util.Locale
 
 /** One foreground turn at a time. A stopped turn can never finish a newer one. */
 @MainThread
-class VoiceService private constructor(private val context: Context) {
+class VoiceService(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var result: ((String?) -> Unit)? = null
@@ -239,15 +239,6 @@ class VoiceService private constructor(private val context: Context) {
         stopSpeaking()
         runCatching { engine?.shutdown() }
         engine = null
-        synchronized(Companion) { if (instance === this) instance = null }
-    }
-
-    companion object {
-        @Volatile private var instance: VoiceService? = null
-        fun getInstance(context: Context): VoiceService =
-            instance ?: synchronized(this) {
-                instance ?: VoiceService(context.applicationContext).also { instance = it }
-            }
     }
 }
 

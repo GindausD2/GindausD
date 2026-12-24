@@ -24,8 +24,10 @@ class BrainWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         if (auth.currentUser.value?.id != owner || auth.isDemoExpired) return Result.success()
         return try {
             val store = StorageRepository.getInstance(app)
+            if (store.owner != owner) return Result.success()
             val now = System.currentTimeMillis()
             var count = 0
+            var tasksOnly = false
             val committed = store.editBrain(expected, fromWorker = true) { data ->
                 var book = data.book
                 for (skill in book.skills) {
@@ -37,6 +39,7 @@ class BrainWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                 }
                 val due = data.tasks.filter { !it.completed && it.fireDate in 1L..now &&
                     data.notified[it.id] != it.fireDate }
+                tasksOnly = count == 0 && due.isNotEmpty()
                 count += due.size
                 data.copy(book = book, notified = data.notified + due.associate { it.id to it.fireDate })
             }
@@ -45,7 +48,8 @@ class BrainWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             if (count > 0 && auth.owner() == owner && store.brain().revision == committed.revision) {
                 val review = PendingIntent.getActivity(app, 7,
                     Intent(app, TalkActivity::class.java).apply {
-                        action = "com.gindausd.max.REVIEW_BRAIN"
+                        action = if (tasksOnly)
+                            com.gindausd.max.AppEvents.TASKS else com.gindausd.max.AppEvents.REVIEW
                         flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                     }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val notice = NotificationCompat.Builder(app, MaxApplication.CHANNEL_GENERAL)

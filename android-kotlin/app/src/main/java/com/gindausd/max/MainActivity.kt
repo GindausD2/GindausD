@@ -76,7 +76,7 @@ private fun SignedInMax(auth: AuthRepository, profile: AuthUser, showIntro: () -
         if (!item.current() || auth.currentUser.value?.id != profile.id) return@LaunchedEffect
         nav.popBackStack("home", false)
         if (item.review) {
-            request = null
+            request = if (item.tasks) "Recap my tasks" else null
             nav.navigate("brain")
         } else AppEvents.listen.value = item
     }

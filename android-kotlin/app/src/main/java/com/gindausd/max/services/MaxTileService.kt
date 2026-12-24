@@ -34,8 +34,15 @@ class MaxTileService : TileService() {
             val tap = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
             startActivityAndCollapse(tap)
         } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
+            openLegacy(intent)
         }
+    }
+
+    // The PendingIntent overload was introduced in API 34.
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun openLegacy(intent: Intent) {
+        check(Build.VERSION.SDK_INT < 34)
+        startActivityAndCollapse(intent)
     }
 }

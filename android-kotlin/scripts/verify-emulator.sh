@@ -19,4 +19,6 @@ run_stage() {
     if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES|[[:space:]]I$|AssumptionViolated' "$phase.txt"; then exit 1; fi
 }
 run_stage PersistenceTest isolated
-for phase in teach recall correct verify; do run_stage ColdStartTest "$phase"; done
+adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+run_stage ScheduledRunTest scheduled
+for phase in teach recall correct verify fact factRecall task taskRecall; do run_stage ColdStartTest "$phase"; done

@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.withResumed
 import androidx.lifecycle.viewModelScope
 import com.gindausd.max.*
 import com.gindausd.max.brain.BrainCommand
@@ -18,8 +20,10 @@ import kotlinx.coroutines.flow.*
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val auth = AuthRepository.getInstance(application)
     private val storage = StorageRepository.getInstance(application)
-    private val voice = VoiceService.getInstance(application)
+    private val voice = VoiceService(application)
     private var turn: Job? = null
+    private var generation = 0L
+    private var loadingPhoto: Job? = null
     private val transcript = MutableStateFlow<List<Message>>(emptyList())
     val messages = transcript.asStateFlow()
     private val status = MutableStateFlow(ConversationState.IDLE)
@@ -48,6 +52,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissError() { notice.value = null }
 
     fun stop() {
+        generation++
+        loadingPhoto?.cancel()
         turn?.cancel()
         voice.cancelListening()
         voice.stopSpeaking()
@@ -55,8 +61,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         transcript.value = transcript.value.filterNot { it.isStreaming }
     }
 
+    fun listenWhenResumed(lifecycle: Lifecycle) {
+        val id = generation
+        viewModelScope.launch {
+            withTimeoutOrNull(3000L) {
+                lifecycle.withResumed { if (generation == id) listen() }
+            }
+        }
+    }
+
     fun listen() {
         if (status.value != ConversationState.IDLE || !active()) return
+        if (draft.value.isNotBlank() || image.value != null || loadingPhoto?.isActive == true) {
+            notice.value = "Send or clear the current draft and photo before talking."
+            return
+        }
+        val id = ++generation
         status.value = ConversationState.LISTENING
         turn = viewModelScope.launch {
             try {
@@ -68,6 +88,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 voice.startListening(options.allowNetworkRecognition) { result ->
+                    if (id != generation) return@startListening
                     status.value = ConversationState.IDLE
                     if (active()) {
                         if (result.isNullOrBlank()) notice.value = "I didn’t catch that. You can try again or type."
@@ -83,7 +104,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectPhoto(uri: Uri) {
-        viewModelScope.launch {
+        if (!active() || status.value != ConversationState.IDLE) return
+        loadingPhoto?.cancel()
+        loadingPhoto = viewModelScope.launch {
             val app = getApplication<Application>()
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
@@ -116,6 +139,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submit() {
         if (!active() || status.value != ConversationState.IDLE) return
+        if (loadingPhoto?.isActive == true) {
+            notice.value = "Wait for the photo to finish loading."
+            return
+        }
+        val id = ++generation
         val photo = image.value
         val text = draft.value.trim().ifBlank { if (photo != null) "Describe this photo." else return }
         status.value = ConversationState.THINKING
@@ -154,7 +182,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 draft.value = ""
                 image.value = null
                 ClaudeService.getInstance().streamMessage(listOf(prompt), bytes, token, true) { chunk ->
-                    if (!active()) throw CancellationException()
+                    if (!active() || generation != id) throw CancellationException()
                     when (chunk) {
                         is ClaudeChunk.Text -> {
                             words.append(chunk.text)
@@ -188,13 +216,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 transcript.value = transcript.value.filterNot { it.isStreaming }
                 notice.value = "Couldn’t complete this turn. Try again."
             } finally {
-                if (status.value == ConversationState.THINKING) status.value = ConversationState.IDLE
+                if (generation == id && status.value == ConversationState.THINKING) status.value = ConversationState.IDLE
             }
         }
     }
 
     fun newChat() {
-        if (status.value != ConversationState.IDLE) return
+        if (!active() || status.value != ConversationState.IDLE) return
+        loadingPhoto?.cancel()
+        val id = ++generation
+        status.value = ConversationState.THINKING
         turn = viewModelScope.launch {
             try {
                 restore?.join()

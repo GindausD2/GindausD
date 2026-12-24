@@ -11,7 +11,10 @@ class TalkActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            AppEvents.request.value = AppEvents.Request(intent.action == AppEvents.REVIEW)
+            AppEvents.request.value = AppEvents.Request(
+                review = intent.action == AppEvents.REVIEW || intent.action == AppEvents.TASKS,
+                tasks = intent.action == AppEvents.TASKS
+            )
             startActivity(Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             })
@@ -22,7 +25,8 @@ class TalkActivity : Activity() {
 
 object AppEvents {
     const val REVIEW = "com.gindausd.max.REVIEW_BRAIN"
-    data class Request(val review: Boolean, val created: Long = SystemClock.elapsedRealtime()) {
+    const val TASKS = "com.gindausd.max.REVIEW_TASKS"
+    data class Request(val review: Boolean, val tasks: Boolean = false, val created: Long = SystemClock.elapsedRealtime()) {
         fun current() = SystemClock.elapsedRealtime() - created in 0..30_000L
     }
     val request = MutableStateFlow<Request?>(null)

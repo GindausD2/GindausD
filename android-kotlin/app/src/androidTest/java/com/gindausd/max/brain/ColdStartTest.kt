@@ -51,7 +51,25 @@ class ColdStartTest {
         }
         check(auth.owner() == stamp.getString("owner", null) && auth.currentUser.value?.isDemo == true)
         val store = StorageRepository.getInstance(app)
-        if (stage == "recall") {
+        if (stage == "fact") {
+            send("Remember my review day is Friday")
+            await(hasText("Approve and remember")).performScrollTo().performClick()
+            await(hasText("Fact saved."))
+            check(runBlocking { store.brain() }.facts.single().value == "Friday")
+        } else if (stage == "factRecall") {
+            send("What is my review day?")
+            await(hasText("Friday"))
+            check(runBlocking { store.loadMessages() }.isEmpty())
+        } else if (stage == "task") {
+            send("Remind me to buy groceries in 30 minutes")
+            await(hasText("Confirm reminder")).performScrollTo().performClick()
+            await(hasText("Reminder saved."))
+            check(runBlocking { store.brain() }.tasks.single().fireDate > System.currentTimeMillis())
+        } else if (stage == "taskRecall") {
+            send("What haven't I finished?")
+            await(hasText("buy groceries", substring = true))
+            check(runBlocking { store.loadMessages() }.isEmpty())
+        } else if (stage == "recall") {
             check(runBlocking { store.brain() }.book.skills.single().version == 1)
             send("Max, prepare my weekly report.")
             await(hasText("Open tasks\nNo current entries", substring = true))

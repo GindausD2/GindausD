@@ -6,15 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.CalendarContract
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
-import androidx.work.workDataOf
-import com.gindausd.max.MaxApplication
 import com.gindausd.max.Note
 import com.gindausd.max.data.StorageRepository
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -25,7 +18,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 class ToolsService private constructor() {
 
@@ -101,16 +93,12 @@ class ToolsService private constructor() {
         val body = input["body"]?.toString() ?: ""
         val delayMinutes = (input["delay_minutes"] as? Number)?.toLong() ?: 5L
 
-        val workRequest = OneTimeWorkRequestBuilder<ReminderWorker>()
-            .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
-            .setInputData(workDataOf(
-                "title" to title,
-                "body" to body
-            ))
-            .build()
-
-        WorkManager.getInstance(context).enqueue(workRequest)
-        return "Reminder scheduled in $delayMinutes minute(s): $title"
+        if (delayMinutes !in 1..525600L) return "Choose a time within the next year."
+        val reminder = com.gindausd.max.Reminder(UUID.randomUUID().toString(), title, body,
+            System.currentTimeMillis() + delayMinutes * 60_000L)
+        val store = StorageRepository.getInstance(context)
+        runBlocking { store.editBrain { it.copy(tasks = it.tasks + reminder) } }
+        return "Reminder saved. Android may delay the notification."
     }
 
     private fun handleReadNews(context: Context): String {

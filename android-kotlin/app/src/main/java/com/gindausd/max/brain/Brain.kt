@@ -412,6 +412,11 @@ sealed class BrainCommand {
                     Clarify
                 }
             }
+            // Ordinary creative prompts stay in chat. Explicit skill names and
+            // personal requests always stay local, including when unmatched.
+            if (Regex("^(make|generate|prepare) (me )?(a|an|some) ").containsMatchIn(q) &&
+                !Regex("\\b(my|skill|report|routine|recap|facts|tasks|notes|memories|schedule|reminders|saved)\\b").containsMatchIn(q))
+                return null
             run.find(text)?.let { prefix ->
                 val name = text.drop(prefix.value.length).trim()
                 if (name.isNotEmpty()) return Perform(name)

@@ -68,6 +68,10 @@ class AuthRepository private constructor(private val context: Context) {
         val edit = vault.edit().putString("active", encoded)
         if (next.profile.isDemo == true) edit.putLong("first_trial", next.started)
         check(edit.commit())
+        if (active?.profile?.id != next.profile.id) {
+            com.gindausd.max.AppEvents.request.value = null
+            com.gindausd.max.AppEvents.listen.value = null
+        }
         active = next
         user.value = next.profile
     }

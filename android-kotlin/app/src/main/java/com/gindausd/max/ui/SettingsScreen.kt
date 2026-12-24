@@ -1,5 +1,10 @@
 package com.gindausd.max.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -91,14 +96,34 @@ fun SettingsScreen(
             .onFailure { warning = "Couldn’t unlock settings for this profile." }
     }
 
+    var saving by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = saving) { }
+    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (!it) warning = "Notifications are off. Open My tasks to see your briefing."
+    }
     fun saveSettings(newSettings: AppSettings) {
-        if (!loaded) return
-        settings = newSettings
+        if (!loaded || saving) return
+        val reset = settings.briefingEnabled != newSettings.briefingEnabled ||
+            settings.briefingHour != newSettings.briefingHour || settings.briefingMinute != newSettings.briefingMinute
+        saving = true
         scope.launch {
-            try { storageRepo.saveSettings(newSettings) }
+            try {
+                storageRepo.saveSettings(newSettings)
+                settings = newSettings
+                if (reset && authRepo.owner() == storageRepo.owner) {
+                    if (newSettings.briefingEnabled) {
+                        BriefingService.scheduleDailyBriefing(context, newSettings.briefingHour,
+                            newSettings.briefingMinute, storageRepo.owner)
+                        if (Build.VERSION.SDK_INT >= 33)
+                            notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else BriefingService.cancelBriefing(context)
+                }
+            }
             catch (_: Exception) {
                 warning = "Couldn’t save this change. Reopen Settings to check."
                 loaded = false
+            } finally {
+                saving = false
             }
         }
     }
@@ -106,7 +131,7 @@ fun SettingsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BackgroundDark)
+            .background(BackgroundDark).safeDrawingPadding()
     ) {
         Column(
             modifier = Modifier
@@ -120,7 +145,7 @@ fun SettingsScreen(
                     .padding(horizontal = 8.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onNavigateBack) {
+                IconButton(onClick = onNavigateBack, enabled = !saving) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
@@ -147,8 +172,8 @@ fun SettingsScreen(
 
             // Quick actions section
             SectionHeader("QUICK ACTIONS")
-            SettingsRow(icon = Icons.Default.Memory, label = "Max Brain", onClick = onBrain)
-            SettingsRow(icon = Icons.Default.Star, label = "How to use Max", onClick = onIntro)
+            SettingsRow(icon = Icons.Default.Memory, label = "Max Brain", onClick = { if (!saving) onBrain() })
+            SettingsRow(icon = Icons.Default.Star, label = "How to use Max", onClick = { if (!saving) onIntro() })
             warning?.let { Text(it, Modifier.padding(16.dp)) }
             SectionHeader("PRIVACY")
             Text("Cloud chat sends the current message and any attached photo through Max to OpenAI. It creates a Supabase guest session for a preview. Saved skills and facts stay on this device.",
@@ -171,17 +196,12 @@ fun SettingsScreen(
                 checked = settings.briefingEnabled,
                 onCheckedChange = { enabled ->
                     saveSettings(settings.copy(briefingEnabled = enabled))
-                    if (enabled) {
-                        BriefingService.scheduleDailyBriefing(context, settings.briefingHour, settings.briefingMinute)
-                    } else {
-                        BriefingService.cancelBriefing(context)
-                    }
                 },
                 trailingContent = {
                     if (settings.briefingEnabled) {
                         TextButton(onClick = { showBriefingDialog = true }) {
                             Text(
-                                text = String.format("%02d:%02d", settings.briefingHour, settings.briefingMinute),
+                                text = String.format(java.util.Locale.getDefault(), "%02d:%02d", settings.briefingHour, settings.briefingMinute),
                                 color = OrangePrimary,
                                 fontSize = 14.sp
                             )
@@ -246,9 +266,6 @@ fun SettingsScreen(
             minute = settings.briefingMinute,
             onConfirm = { h, m ->
                 saveSettings(settings.copy(briefingHour = h, briefingMinute = m))
-                if (settings.briefingEnabled) {
-                    BriefingService.scheduleDailyBriefing(context, h, m)
-                }
                 showBriefingDialog = false
             },
             onDismiss = { showBriefingDialog = false }
@@ -459,7 +476,7 @@ private fun BriefingTimeDialog(
                             Text("+", color = OrangePrimary, fontSize = 20.sp)
                         }
                         Text(
-                            text = String.format("%02d", selectedHour),
+                            text = String.format(java.util.Locale.getDefault(), "%02d", selectedHour),
                             color = Color.White,
                             fontSize = 28.sp,
                             fontWeight = FontWeight.Bold
@@ -474,7 +491,7 @@ private fun BriefingTimeDialog(
                             Text("+", color = OrangePrimary, fontSize = 20.sp)
                         }
                         Text(
-                            text = String.format("%02d", selectedMinute),
+                            text = String.format(java.util.Locale.getDefault(), "%02d", selectedMinute),
                             color = Color.White,
                             fontSize = 28.sp,
                             fontWeight = FontWeight.Bold

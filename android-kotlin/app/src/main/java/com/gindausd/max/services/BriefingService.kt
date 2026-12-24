@@ -1,115 +1,75 @@
 package com.gindausd.max.services
 
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.app.PendingIntent
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.work.CoroutineWorker
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
-import androidx.work.WorkerParameters
-import com.gindausd.max.MainActivity
+import androidx.work.*
+import com.gindausd.max.AppEvents
 import com.gindausd.max.MaxApplication
+import com.gindausd.max.R
+import com.gindausd.max.TalkActivity
+import com.gindausd.max.data.AuthRepository
+import com.gindausd.max.data.StorageRepository
+import kotlinx.coroutines.CancellationException
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 class BriefingWorker(
-    private val context: Context,
-    workerParams: WorkerParameters
-) : CoroutineWorker(context, workerParams) {
-
+    private val context: Context, params: WorkerParameters
+) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        val auth = AuthRepository.getInstance(context)
+        auth.awaitReady()
+        val owner = inputData.getString("owner") ?: return Result.failure()
+        if (auth.currentUser.value?.id != owner || auth.isDemoExpired) return Result.failure()
         return try {
-            val calendar = Calendar.getInstance()
-            val timeStr = String.format(
-                "%02d:%02d",
-                calendar.get(Calendar.HOUR_OF_DAY),
-                calendar.get(Calendar.MINUTE)
-            )
-
-            val notificationId = System.currentTimeMillis().toInt()
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                putExtra("from_briefing", true)
+            val settings = StorageRepository.getInstance(context).loadSettings()
+            if (settings.briefingEnabled && auth.owner() == owner) {
+                notifyTasks(context, MaxApplication.CHANNEL_BRIEFING, 1561,
+                    "Morning briefing", "Open Max to review your tasks for today.")
             }
-            val pendingIntent = PendingIntent.getActivity(
-                context, 0, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notification = NotificationCompat.Builder(context, MaxApplication.CHANNEL_BRIEFING)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("Good morning! Your Max briefing")
-                .setContentText("Tap to start your morning briefing with Max.")
-                .setStyle(NotificationCompat.BigTextStyle()
-                    .bigText("Good morning! Your daily briefing is ready. Tap to open Max and get started with your day."))
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .build()
-
-            try {
-                NotificationManagerCompat.from(context).notify(notificationId, notification)
-            } catch (e: SecurityException) {
-                // Permission not granted
-            }
-
             Result.success()
-        } catch (e: Exception) {
-            Result.failure()
-        }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { Result.failure() }
     }
 }
 
+// Existing OS jobs from older installations had no authenticated profile.
+// Never copy their plaintext fields onto a lock screen or into a new account.
 class ReminderWorker(
-    private val context: Context,
-    workerParams: WorkerParameters
-) : CoroutineWorker(context, workerParams) {
-
+    private val context: Context, params: WorkerParameters
+) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        return try {
-            val title = inputData.getString("title") ?: "Reminder"
-            val body = inputData.getString("body") ?: ""
-
-            val notificationId = System.currentTimeMillis().toInt()
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context, 0, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notification = NotificationCompat.Builder(context, MaxApplication.CHANNEL_GENERAL)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .build()
-
-            try {
-                NotificationManagerCompat.from(context).notify(notificationId, notification)
-            } catch (e: SecurityException) {
-                // Permission not granted
-            }
-
-            Result.success()
-        } catch (e: Exception) {
-            Result.failure()
+        val auth = AuthRepository.getInstance(context)
+        auth.awaitReady()
+        if (auth.currentUser.value != null && !auth.isDemoExpired) {
+            notifyTasks(context, MaxApplication.CHANNEL_GENERAL, 1562,
+                "Max reminder", "A reminder from an earlier version is due.")
         }
+        return Result.success()
     }
+}
+
+private fun notifyTasks(context: Context, channel: String, id: Int, title: String, body: String) {
+    val intent = Intent(context, TalkActivity::class.java).apply { action = AppEvents.TASKS }
+    val open = PendingIntent.getActivity(context, id, intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification = NotificationCompat.Builder(context, channel)
+        .setSmallIcon(R.drawable.ic_max_tile)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setContentTitle(title).setContentText(body)
+        .setContentIntent(open).setAutoCancel(true).build()
+    try { context.getSystemService(NotificationManager::class.java).notify(id, notification) }
+    catch (_: SecurityException) { /* Keep in-app review available without notifications. */ }
 }
 
 object BriefingService {
 
     private const val WORK_TAG = "max_briefing_work"
 
-    fun scheduleDailyBriefing(context: Context, hour: Int, minute: Int) {
+    fun scheduleDailyBriefing(context: Context, hour: Int, minute: Int, owner: String) {
         val now = Calendar.getInstance()
         val target = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, hour)
@@ -127,17 +87,19 @@ object BriefingService {
 
         val periodicRequest = PeriodicWorkRequestBuilder<BriefingWorker>(1, TimeUnit.DAYS)
             .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
+            .setInputData(workDataOf("owner" to owner))
             .addTag(WORK_TAG)
             .build()
 
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             WORK_TAG,
-            ExistingPeriodicWorkPolicy.REPLACE,
+            ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
             periodicRequest
         )
     }
 
     fun cancelBriefing(context: Context) {
         WorkManager.getInstance(context).cancelAllWorkByTag(WORK_TAG)
+        context.getSystemService(NotificationManager::class.java).cancel(1561)
     }
 }

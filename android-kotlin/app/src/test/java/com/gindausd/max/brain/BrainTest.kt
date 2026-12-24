@@ -16,6 +16,15 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class BrainTest {
+    @Test fun creativePromptsAreDistinctFromPrivateSkills() {
+        assertNull(BrainCommand.parse("Generate a short story"))
+        assertNull(BrainCommand.parse("Max, make me a packing list"))
+        assertTrue(BrainCommand.parse("Prepare a weekly report") is BrainCommand.Perform)
+        assertTrue(BrainCommand.parse("Make a summary of my tasks") is BrainCommand.Perform)
+        assertTrue(BrainCommand.parse("Run my skill Weekly report") is BrainCommand.Perform)
+        assertEquals(BrainCommand.Clarify, BrainCommand.parse("Generate a password"))
+    }
+
     @get:Rule val directory = TemporaryFolder()
 
     private val now = 1_800_000_000_000L

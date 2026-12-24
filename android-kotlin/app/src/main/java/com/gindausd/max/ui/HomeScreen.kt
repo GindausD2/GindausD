@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.withResumed
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gindausd.max.*
@@ -58,7 +59,7 @@ fun HomeScreen(
     val idle = state == ConversationState.IDLE
     val tint = MaterialTheme.colorScheme.primary
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) viewModel.listen()
+        if (granted && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) viewModel.listenWhenResumed(lifecycle)
     }
     val select = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let { viewModel.selectPhoto(it) }
@@ -80,7 +81,7 @@ fun HomeScreen(
     LaunchedEffect(shortcut) {
         val request = shortcut ?: return@LaunchedEffect
         AppEvents.listen.value = null
-        if (request.current() && idle) listen()
+        lifecycle.withResumed { if (request.current() && idle) listen() }
     }
     LaunchedEffect(brain) {
         val command = brain ?: return@LaunchedEffect
@@ -147,7 +148,7 @@ fun HomeScreen(
                 Surface(color = Color.Black, shape = CircleShape, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.max_logo), null, Modifier.size(28.dp))
-                        Text(status, Modifier.padding(horizontal = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = tint)
+                        Text(status, Modifier.padding(horizontal = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = Color(0xFF8BD7FF))
                         Text("LIVE", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA7ECCC))
                     }
                 }
