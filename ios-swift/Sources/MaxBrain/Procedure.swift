@@ -130,8 +130,9 @@ enum BrainCommand: Equatable {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
             .replacingOccurrences(of: #"^(?:(?:hey )?max[, ]+)?(?:please )?"#, with: "", options: options)
         let q = MemoryIdentity.normalize(text)
+        if ["watch how i do this and remember it", "start teaching", "teach a skill", "teach max a skill"].contains(q) { return .list }
         if ["show my skills", "list my skills", "what skills do you know", "show max brain"].contains(q) { return .list }
-        if let prefix = text.range(of: #"^(?:teach (?:max |you )?|learn (?:a skill called )?|correct |update (?:the )?skill |change (?:the )?skill |when i say (?:prepare |run )?)(?:my |a |the )?"#, options: options) {
+        if let prefix = text.range(of: #"^(?:teach (?:max |you )?(?:how to )?(?:prepare |make |create )?|learn (?:a skill called )?|correct |update (?:the )?skill |change (?:the )?skill |when i say (?:prepare |run )?)(?:my |a |the )?"#, options: options) {
             let correction = ["correct ", "update ", "change "].contains { text.lowercased().hasPrefix($0) }
             let content = String(text[prefix.upperBound...])
             guard let divider = content.range(of: #"(?:\s*[:,]\s*| (?:to )?(?:include|use|show|with|means|start with) )"#, options: options) else {

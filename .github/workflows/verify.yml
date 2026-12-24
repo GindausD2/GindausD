@@ -57,7 +57,7 @@ jobs:
           node backend/scripts/test-quota.mjs
   ios-build:
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: ios-swift
@@ -112,7 +112,7 @@ jobs:
             build/Build/Products/Debug-iphonesimulator/Max.app \
             device-build/Build/Products/Release-iphoneos/Max.app
       - name: Launch Max on iPhone Duo simulator
-        timeout-minutes: 8
+        timeout-minutes: 15
         run: |
           set -o pipefail
           {

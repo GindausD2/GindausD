@@ -22,7 +22,7 @@ struct MacLiveGuidancePanel: View {
                 .help("Open the Max window")
             }
 
-            Picker("Mode", selection: Binding(get: { guidance.mode }, set: guidance.setMode)) {
+            Picker("Mode", selection: Binding(get: { guidance.mode }, set: { guidance.setMode($0) })) {
                 ForEach(MacLiveGuidance.Mode.allCases) { mode in
                     Text(mode.rawValue).tag(mode)
                 }

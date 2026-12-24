@@ -295,3 +295,18 @@ final class ThoughtStore: ObservableObject {
         }
     }
 }
+
+#if os(macOS) || os(watchOS)
+extension ThoughtStore {
+    /// The companion has no phone session. Only its own local thought titles
+    /// can be selected, never the phone's facts, reminders or meeting transcripts.
+    @MainActor func brainInputs(owner: UUID) throws -> BrainContext {
+        guard scope == "device" else { throw BrainError.access }
+        let items = localThoughts(expectedScope: "device").map {
+            ConnectedSource(id: "thought:" + $0.id.uuidString, kind: .thought, title: $0.title,
+                            text: "", date: $0.createdAt)
+        }
+        return BrainContext(owner: owner, sources: items, permitted: [.ideas])
+    }
+}
+#endif

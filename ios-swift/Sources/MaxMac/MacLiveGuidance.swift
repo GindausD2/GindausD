@@ -230,6 +230,9 @@ final class MacLiveGuidance: ObservableObject {
 }
 
 enum MacAccessibilityBounds {
+    // The AX role is a string. Some SDKs expose link elements without a kAXLinkRole constant.
+    private static let linkRole = "AXLink"
+
     static func hit(at point: CGPoint, primaryTop: CGFloat) -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.2)
@@ -247,7 +250,7 @@ enum MacAccessibilityBounds {
               pid != ProcessInfo.processInfo.processIdentifier,
               let role = value(hit, kAXRoleAttribute) as? String,
               [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXTextFieldRole,
-               kAXPopUpButtonRole, kAXMenuItemRole, kAXSliderRole, kAXLinkRole].contains(role),
+               kAXPopUpButtonRole, kAXMenuItemRole, kAXSliderRole, linkRole].contains(role),
               let position = axValue(hit, kAXPositionAttribute, type: .cgPoint),
               let size = axValue(hit, kAXSizeAttribute, type: .cgSize) else { return nil }
 

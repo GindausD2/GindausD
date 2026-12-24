@@ -62,7 +62,13 @@ struct BrainView: View {
                 if phase != .active { output = nil; export = nil; showingCode = false }
                 else { load() }
             }
-            .sheet(isPresented: $showPeer) { BrainPeerView(expectedOwner: UUID(uuidString: scope)) }
+             .sheet(isPresented: $showPeer) {
+                BrainPeerView(expectedOwner: UUID(uuidString: scope), localInputs: { owner in
+                    let context = try BrainHost.context(scope)
+                    guard context.owner == owner else { throw BrainError.access }
+                    return context
+                })
+            }
             .alert("Delete this skill, all versions and its schedule?", isPresented: presented($confirmDelete), presenting: confirmDelete) { item in
                 Button("Delete", role: .destructive) {
                     change { $0.delete(item.id, now: Date()) }

@@ -50,7 +50,7 @@ struct ThoughtsView: View {
                 Text("Your Space").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 #if os(watchOS)
                 Button("Max Brain") { showBrain = true }
-                    .sheet(isPresented: $showBrain) { BrainPeerView() }
+                    .sheet(isPresented: $showBrain) { BrainPeerView(localInputs: { try store.brainInputs(owner: $0) }) }
                 #endif
                 Text("Thoughts").font(.headline).accessibilityAddTraits(.isHeader)
                 Button(action: openEditor) {

@@ -18,6 +18,7 @@ final class BrainTests: XCTestCase {
 
     func testAOnceReloadAndPrepare() throws {
         guard case .teach(let plan, false) = BrainCommand.parse("Max, teach my weekly report: open tasks and completed tasks.") else { return XCTFail() }
+        XCTAssertEqual(BrainCommand.parse("Teach Max how to prepare my weekly report with open tasks and completed tasks."), .teach(plan, replacing: false))
         try reopen().edit(at: now) { try $0.approve(plan, now: now) }
         guard case .perform(let key) = BrainCommand.parse("Max, prepare my weekly report.") else { return XCTFail() }
         let later = now.addingTimeInterval(7 * 86400)
@@ -84,6 +85,11 @@ final class BrainTests: XCTestCase {
         let ownerPacket = try SkillExchange(book: book, now: now)
         var peer = try JSONDecoder().decode(SkillExchange.self, from: JSONEncoder().encode(ownerPacket))
         XCTAssertEqual(try peer.read(code: code, owner: owner, now: now).first?.plan.steps, [.open,.completed])
+        let entry = try XCTUnwrap(peer.catalog.first)
+        let local = BrainContext(owner: owner, open: ["New local task"])
+        XCTAssertTrue(try peer.preview(entry, code: code, context: local, now: now).text.contains("New local task"))
+        XCTAssertThrowsError(try peer.preview(entry, code: code, context: .init(owner: UUID()), now: now))
+        XCTAssertThrowsError(try peer.preview(entry, code: code, context: local, now: now.addingTimeInterval(910)))
         let plan = SkillPlan(name: "Agenda", steps: [.meetings,.ideas])
         try peer.propose(plan, code: code, expected: ownerPacket.revision, at: now)
         XCTAssertThrowsError(try peer.propose(plan, code: code, expected: ownerPacket.revision, at: now))

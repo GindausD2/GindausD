@@ -10,6 +10,9 @@ import AppKit
 /// owner can approve a proposed workflow against their live Connected Memory.
 struct BrainPeerView: View {
     var expectedOwner: UUID? = nil
+    var localInputs: ((UUID) throws -> BrainContext)? = nil
+    @State private var previewText: String?
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
     @State private var packet: SkillExchange?
@@ -21,6 +24,7 @@ struct BrainPeerView: View {
     @State private var generation = UUID()
     @State private var proposed: SkillPlan?
     #if os(macOS)
+    @State private var indicator: NSStatusItem?
     private let mappings: [String: BrainStep] = ["com.apple.Notes": .notes, "com.apple.reminders": .open, "com.apple.iCal": .meetings]
     #endif
 
@@ -34,12 +38,18 @@ struct BrainPeerView: View {
                     if !message.isEmpty { Text(message).font(.caption) }
                 }
                 if packet != nil {
+                    if let previewText {
+                        Section("Current local preview") { Text(previewText).privacySensitive() }
+                    }
                     Section("Shared instructions") {
                         ForEach(available) { item in
                             VStack(alignment: .leading) {
                                 Text(item.plan.name).font(.headline)
                                 Text(item.plan.steps.map(\.label).joined(separator: " → "))
                                 Text("v\(item.version) · \(item.plan.format.rawValue)").font(.caption)
+                                if localInputs != nil {
+                                    Button("Preview with local data") { preview(item) }
+                                }
                             }.privacySensitive()
                         }
                     }
@@ -49,6 +59,9 @@ struct BrainPeerView: View {
             .navigationTitle("Max Brain")
             .toolbar { Button("Close") { reset(); dismiss() } }
             .onDisappear { reset() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { previewText = nil }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in reset(); code = "" }
             .task(id: packet?.revision) {
                 while let current = packet, let key = UUID(uuidString: code), !Task.isCancelled {
@@ -66,6 +79,14 @@ struct BrainPeerView: View {
                 }
             }
             #if os(macOS)
+            .onChange(of: demonstration.phase) { _, phase in
+                if phase == .teaching {
+                    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                    item.button?.title = "● Max teaching"
+                    item.button?.toolTip = "Selected app activations only. Return to Max to pause or stop."
+                    indicator = item
+                } else { removeIndicator() }
+            }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { event in
                 guard demonstration.phase == .teaching, let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                       let id = app.bundleIdentifier, permittedApps.contains(id), let step = mappings[id] else { return }
@@ -126,7 +147,33 @@ struct BrainPeerView: View {
         }
     }
 
+    #if os(macOS)
+    private func removeIndicator() {
+        if let indicator { NSStatusBar.system.removeStatusItem(indicator) }
+        indicator = nil
+    }
+    #endif
+
+    private func preview(_ item: SkillExchange.Entry) {
+        guard let code = UUID(uuidString: code), let localInputs else { return }
+        let token = generation
+        previewText = nil
+        Task {
+            do {
+                let fresh = try await BrainCloud.fetch(code)
+                guard token == generation, fresh.revision == packet?.revision, scenePhase == .active else { return }
+                let inputs = try localInputs(fresh.owner)
+                let result = try fresh.preview(item, code: code, context: inputs, now: Date())
+                previewText = result.text
+            } catch { message = "These steps require different permissions or the shared version changed." }
+        }
+    }
+
     private func reset() {
+        #if os(macOS)
+        removeIndicator()
+        #endif
+        previewText = nil
         generation = UUID()
         demonstration.cancel()
         proposed = nil; name = ""; packet = nil; available = []

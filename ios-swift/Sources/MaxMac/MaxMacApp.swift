@@ -36,7 +36,7 @@ struct MaxMacApp: App {
                         Button("Meeting Notes", systemImage: "waveform") { showMeeting = true }
                     }
                 }
-                .sheet(isPresented: $showBrain) { BrainPeerView() }
+                .sheet(isPresented: $showBrain) { BrainPeerView(localInputs: { try thoughts.brainInputs(owner: $0) }) }
                 .sheet(isPresented: $showWindowText) { WindowTextView(guidance: guidance) }
                 .sheet(isPresented: $showMeeting) {
                     if #available(macOS 26.0, *) {

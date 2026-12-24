@@ -37,6 +37,16 @@ struct SkillExchange: Codable, Equatable {
         }
     }
 
+    // The peer must explicitly run the current, reviewed version against its
+    // own permitted inputs. Never copy a schedule, remote report or receipt.
+    func preview(_ selected: Entry, code: UUID, context: BrainContext, now: Date) throws -> BrainContext.Report {
+        let active = try read(code: code, owner: context.owner, now: now)
+        guard active.contains(selected) else { throw BrainError.conflict }
+        let item = BrainSkill(id: selected.id, current: .init(number: selected.version,
+                              plan: selected.plan, approvedAt: now), expires: selected.expires)
+        return try context.prepare(item)
+    }
+
     mutating func propose(_ plan: SkillPlan, code: UUID, expected: UUID, at now: Date) throws {
         _ = try read(code: code, now: now)
         guard expected == revision, proposal == nil, plan.project == nil else { throw BrainError.conflict }
