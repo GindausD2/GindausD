@@ -136,14 +136,23 @@ struct MaxApp: App {
         #if DEBUG && targetEnvironment(simulator)
         if isCapturingDuoScreenshots {
             HomeView()
-                .task {
+                .task(id: scenePhase) {
+                    // A cold simulator may deliver onAppear while still inactive.
+                    // Wait for the foreground before making an ActivityKit request.
+                    guard scenePhase == .active else { return }
                     let activity = LiveActivityService.shared
-                    if ProcessInfo.processInfo.arguments.contains("--duo-island-screenshot") {
-                        activity.startPersistentSession()
-                        await activity.showIslandTurn(.listening)
-                    } else {
+                    guard ProcessInfo.processInfo.arguments.contains("--duo-island-screenshot") else {
                         activity.stopPersistentSession()
+                        return
                     }
+                    let marker = URL.cachesDirectory.appendingPathComponent("max-duo-activity-state")
+                    let result = activity.startPersistentSession()
+                    if activity.hasActiveIsland {
+                        await activity.showIslandTurn(.listening, level: 7, clearCard: true)
+                    }
+                    guard !Task.isCancelled else { return }
+                    let status = activity.hasActiveIsland ? "active" : String(describing: result)
+                    try? Data(status.utf8).write(to: marker, options: .atomic)
                 }
         } else {
             RootView()

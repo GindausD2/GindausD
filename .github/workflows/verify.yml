@@ -155,11 +155,28 @@ jobs:
             sleep 5
             xcrun simctl io "$duo_id" screenshot --display=1 duo-screenshots/Max-iPhone-Duo-Home.png
             echo "Launching Max for the Dynamic Island screenshot"
+            container=$(xcrun simctl get_app_container "$duo_id" com.gindausd.max data)
+            marker="$container/Library/Caches/max-duo-activity-state"
+            rm -f "$marker"
             xcrun simctl launch --terminate-running-process "$duo_id" com.gindausd.max --duo-island-screenshot
-            sleep 6
+            for attempt in {1..60}; do
+              if [[ -s "$marker" ]]; then break; fi
+              sleep 1
+            done
+            state=$(cat "$marker" 2>/dev/null || echo unavailable)
+            echo "Max ActivityKit state: $state"
+            xcrun simctl io "$duo_id" screenshot --display=1 duo-screenshots/Max-iPhone-Duo-Foreground.png
             xcrun simctl launch "$duo_id" com.apple.Preferences
-            sleep 3
+            # The Settings splash on a cold runner shows only the system clock.
+            # Keep a later image for visual review, separate from ActivityKit acceptance.
+            sleep 22
             xcrun simctl io "$duo_id" screenshot --display=1 duo-screenshots/Max-iPhone-Duo-Dynamic-Island.png
+            sleep 20
+            xcrun simctl io "$duo_id" screenshot --display=1 duo-screenshots/Max-iPhone-Duo-Settled.png
+            if [[ "$state" != active ]]; then
+              echo "::error::No active Max Live Activity was confirmed on iPhone Duo."
+              exit 1
+            fi
           } 2>&1 | tee duo-launch.log
       - name: Save iPhone Duo screenshots
         if: always()
