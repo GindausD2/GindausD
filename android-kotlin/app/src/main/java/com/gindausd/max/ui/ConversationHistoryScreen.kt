@@ -131,11 +131,11 @@ fun ConversationHistoryScreen(onNavigateBack: () -> Unit) {
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Search conversations...", color = Color(0xFF5C4A30)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF8A7A6A)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF9BB2C8)) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = Color(0xFF8A7A6A))
+                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = Color(0xFF9BB2C8))
                         }
                     }
                 },
@@ -145,7 +145,7 @@ fun ConversationHistoryScreen(onNavigateBack: () -> Unit) {
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = OrangePrimary,
-                    unfocusedBorderColor = Color(0xFF3D2E18),
+                    unfocusedBorderColor = Color(0xFF284159),
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
                     cursorColor = OrangePrimary
@@ -166,7 +166,7 @@ fun ConversationHistoryScreen(onNavigateBack: () -> Unit) {
                         Icon(
                             imageVector = Icons.Default.Chat,
                             contentDescription = null,
-                            tint = Color(0xFF3D2E18),
+                            tint = Color(0xFF284159),
                             modifier = Modifier.size(48.dp)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
@@ -183,7 +183,7 @@ fun ConversationHistoryScreen(onNavigateBack: () -> Unit) {
                         stickyHeader {
                             Text(
                                 text = label,
-                                color = Color(0xFF8A7A6A),
+                                color = Color(0xFF9BB2C8),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
@@ -306,7 +306,7 @@ private fun ConversationRow(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = "${conversation.messages.size} messages",
-                color = Color(0xFF8A7A6A),
+                color = Color(0xFF9BB2C8),
                 fontSize = 12.sp
             )
         }
@@ -328,7 +328,7 @@ private fun ConversationReplayDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFF0F0804), RoundedCornerShape(20.dp))
+                .background(Color(0xFF080E18), RoundedCornerShape(20.dp))
         ) {
             Row(
                 modifier = Modifier

@@ -1,99 +1,100 @@
 package com.gindausd.max
 
-import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.*
 import com.gindausd.max.data.AuthRepository
+import com.gindausd.max.data.StorageRepository
+import com.gindausd.max.ui.*
 import com.gindausd.max.ui.theme.MaxTheme
-import com.gindausd.max.ui.ConversationHistoryScreen
-import com.gindausd.max.ui.HomeScreen
-import com.gindausd.max.ui.OnboardingScreen
-import com.gindausd.max.ui.PaywallScreen
-import com.gindausd.max.ui.SettingsScreen
-import com.gindausd.max.ui.WelcomeScreen
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (intent.action == "com.gindausd.max.START_LISTENING") {
-            AppEvents.emitStartListening()
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Handle cold-start from widget or tile
-        if (intent?.action == "com.gindausd.max.START_LISTENING") {
-            AppEvents.emitStartListening()
-        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val auth = AuthRepository.getInstance(this)
         setContent {
             MaxTheme {
-                val navController = rememberNavController()
-                val authRepo = remember { AuthRepository.getInstance(applicationContext) }
-                var startDestination by remember { mutableStateOf("welcome") }
-
+                val profile by auth.currentUser.collectAsStateWithLifecycle()
+                var ready by remember { mutableStateOf(false) }
+                var intro by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
-                    authRepo.expireDemoIfNeeded()
-                    val user = authRepo.currentUser.value
-                    startDestination = when {
-                        user != null && (user.isDemo == false || user.isDemo == null) -> "home"
-                        user != null && user.isDemo == true && !authRepo.isDemoExpired -> "home"
-                        else -> "welcome"
-                    }
+                    auth.awaitReady()
+                    auth.expireDemoIfNeeded()
+                    if (auth.currentUser.value == null) AppEvents.request.value = null
+                    ready = true
                 }
-
-                NavHost(
-                    navController = navController,
-                    startDestination = startDestination
-                ) {
-                    composable("welcome") {
-                        WelcomeScreen(
-                            onNavigateToHome = { navController.navigate("home") { popUpTo("welcome") { inclusive = true } } },
-                            onNavigateToOnboarding = { navController.navigate("onboarding") { popUpTo("welcome") { inclusive = true } } }
-                        )
-                    }
-                    composable("onboarding") {
-                        OnboardingScreen(
-                            onComplete = { navController.navigate("home") { popUpTo("onboarding") { inclusive = true } } }
-                        )
-                    }
-                    composable("home") {
-                        HomeScreen(
-                            onNavigateToSettings = { navController.navigate("settings") },
-                            onNavigateToHistory = { navController.navigate("history") }
-                        )
-                    }
-                    composable("settings") {
-                        SettingsScreen(
-                            onNavigateBack = { navController.popBackStack() },
-                            onSignOut = {
-                                navController.navigate("welcome") { popUpTo(0) { inclusive = true } }
+                Surface(Modifier.fillMaxSize()) {
+                    when {
+                        !ready -> Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        profile == null -> {
+                            LaunchedEffect(Unit) {
+                                AppEvents.listen.value = null
+                                AppEvents.request.value = null
+                                intro = false
                             }
-                        )
-                    }
-                    composable("history") {
-                        ConversationHistoryScreen(
-                            onNavigateBack = { navController.popBackStack() }
-                        )
-                    }
-                    composable("paywall") {
-                        PaywallScreen(
-                            onNavigateBack = { navController.popBackStack() },
-                            onSubscribed = { navController.navigate("home") { popUpTo("paywall") { inclusive = true } } }
-                        )
+                            WelcomeScreen(onNavigateToHome = {}, onNavigateToOnboarding = { intro = true })
+                        }
+                        intro -> OnboardingScreen { intro = false }
+                        else -> profile?.let { account ->
+                            key(account.id) { SignedInMax(auth, account) { intro = true } }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SignedInMax(auth: AuthRepository, profile: AuthUser, showIntro: () -> Unit) {
+    val nav = rememberNavController()
+    val app = LocalContext.current.applicationContext
+    var request by remember { mutableStateOf<String?>(null) }
+    val shortcut by AppEvents.request.collectAsStateWithLifecycle()
+    LaunchedEffect(profile.id) {
+        // Re-arm outstanding work after a reboot or a missed enqueue.
+        runCatching { StorageRepository.getInstance(app).brain() }
+        if (profile.isDemo == true) {
+            delay((auth.demoStartDate + 259_200_000L - System.currentTimeMillis()).coerceAtLeast(0L))
+            auth.expireDemoIfNeeded()
+        }
+    }
+    LaunchedEffect(shortcut) {
+        val item = shortcut ?: return@LaunchedEffect
+        AppEvents.request.value = null
+        if (!item.current() || auth.currentUser.value?.id != profile.id) return@LaunchedEffect
+        nav.popBackStack("home", false)
+        if (item.review) {
+            request = null
+            nav.navigate("brain")
+        } else AppEvents.listen.value = item
+    }
+    NavHost(navController = nav, startDestination = "home") {
+        composable("home") {
+            HomeScreen(
+                onNavigateToSettings = { nav.navigate("settings") },
+                onNavigateToHistory = { nav.navigate("history") },
+                onBrain = { command -> request = command; nav.navigate("brain") }
+            )
+        }
+        composable("brain") {
+            BrainRoute(profile.id, request) { request = null; nav.popBackStack() }
+        }
+        composable("settings") {
+            SettingsScreen(onNavigateBack = { nav.popBackStack() }, onSignOut = {},
+                onBrain = { request = null; nav.navigate("brain") }, onIntro = showIntro)
+        }
+        composable("history") { ConversationHistoryScreen(onNavigateBack = { nav.popBackStack() }) }
     }
 }

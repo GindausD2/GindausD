@@ -2,21 +2,26 @@ package com.gindausd.max.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val OrangePrimary = Color(0xFFE87800)
-val OrangeSecondary = Color(0xFFFF8C00)
-val OrangeTertiary = Color(0xFFFF6600)
+val GlacierBlue = Color(0xFFA2E3FF)
+val SkyBlue = Color(0xFF85C5FA)
+val Ice = Color(0xFFDCF5FF)
+val DeepInk = Color(0xFF002337)
 
-val BackgroundDark = Color(0xFF0F0804)
-val SurfaceDark = Color(0xFF1A1008)
-val SurfaceVariantDark = Color(0xFF241408)
+val BackgroundDark = Color(0xFF060D17)
+val SurfaceDark = Color(0xFF101D2D)
+val SurfaceVariantDark = Color(0xFF1C3045)
+val OnSurfaceWhite = Color(0xFFF2F8FF)
+val OnSurfaceDim = Color(0xFFB5C9DD)
 
-val OnSurfaceWhite = Color.White
-val OnSurfaceDim = Color(0xFFCCBBAA)
+val ErrorRed = Color(0xFFFFB4AB)
+val SuccessGreen = Color(0xFF83E4C1)
 
-val ErrorRed = Color(0xFFE53935)
-val SuccessGreen = Color(0xFF43A047)
+val StatusListening = Color(0xFF86F0D1)
+val StatusThinking = Color(0xFFC8C6FF)
+val StatusSpeaking = GlacierBlue
+val StatusIdle = OnSurfaceDim
 
-val StatusListening = Color(0xFFFF3B30)
-val StatusThinking = Color(0xFF7C3AED)
-val StatusSpeaking = Color(0xFF2196F3)
-val StatusIdle = Color(0xFF9E9E9E)
+// Existing screen imports keep the same names while sharing the new palette.
+val OrangePrimary = GlacierBlue
+val OrangeSecondary = SkyBlue
+val OrangeTertiary = Ice

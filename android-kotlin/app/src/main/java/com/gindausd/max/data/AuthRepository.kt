@@ -1,136 +1,192 @@
 package com.gindausd.max.data
 
 import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.core.app.NotificationManagerCompat
+import androidx.work.WorkManager
 import com.gindausd.max.AuthUser
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.launch
+import com.gindausd.max.Config
+import com.gindausd.max.services.BriefingService
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 
-private val Context.authDataStore: DataStore<Preferences> by preferencesDataStore(name = "max_auth")
+@Serializable
+internal data class Session(
+    val profile: AuthUser, val started: Long, val serverId: String? = null,
+    val access: String = "", val refresh: String = "", val expires: Long = 0
+)
 
 class AuthRepository private constructor(private val context: Context) {
+    private val vault = context.getSharedPreferences("max_session_v2", Context.MODE_PRIVATE)
+    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .callTimeout(20, TimeUnit.SECONDS).build()
+    private val mutex = Mutex()
+    private val user = MutableStateFlow<AuthUser?>(null)
+    val currentUser = user.asStateFlow()
+    @Volatile private var active: Session? = null
+    val demoStartDate: Long get() = active?.started ?: 0
+    val isDemoExpired: Boolean get() = active?.let { it.profile.isDemo == true &&
+        (System.currentTimeMillis() - it.started) !in 0 until TRIAL } == true
+    val demoTrialDaysRemaining: Int get() = if (user.value?.isDemo == true)
+        ((TRIAL - (System.currentTimeMillis() - demoStartDate)).coerceIn(0L, TRIAL) + DAY - 1).div(DAY).toInt() else 0
 
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val scope = CoroutineScope(Dispatchers.IO)
-
-    private val _currentUser = MutableStateFlow<AuthUser?>(null)
-    val currentUser: StateFlow<AuthUser?> = _currentUser.asStateFlow()
-
-    private var _demoStartDate: Long = 0L
-    val demoStartDate: Long get() = _demoStartDate
-
-    val isDemoExpired: Boolean
-        get() {
-            val user = _currentUser.value ?: return false
-            if (user.isDemo != true) return false
-            val elapsed = System.currentTimeMillis() - _demoStartDate
-            return elapsed >= DEMO_TRIAL_MS
-        }
-
-    val demoTrialDaysRemaining: Int
-        get() {
-            if (_currentUser.value?.isDemo != true) return 0
-            val elapsed = System.currentTimeMillis() - _demoStartDate
-            val remaining = DEMO_TRIAL_MS - elapsed
-            return ((remaining.coerceIn(0L, DEMO_TRIAL_MS) + DAY_MS - 1) / DAY_MS).toInt()
-        }
-
-    init {
-        scope.launch {
-            loadPersistedUser()
-        }
-    }
-
-    private suspend fun loadPersistedUser() {
-        val prefs = context.authDataStore.data.firstOrNull() ?: return
-        val userJson = prefs[KEY_USER]
-        val demoDate = prefs[KEY_DEMO_START] ?: 0L
-        _demoStartDate = demoDate
-        if (userJson != null) {
-            _currentUser.value = try {
-                json.decodeFromString(userJson)
-            } catch (e: Exception) {
-                null
+    // A fresh demo has a random, local identity. Never adopt the earlier stub's
+    // unverified email or claim old, unscoped personal data as this user's.
+    private val loaded = CoroutineScope(SupervisorJob() + Dispatchers.IO).async {
+        val raw = vault.getString("active", null)
+        if (raw != null) {
+            val stored = runCatching {
+                Json.decodeFromString<Session>(PrivateStore.open("auth", "session", raw))
+            }.getOrNull()
+            if (stored != null && stored.profile.id.isNotBlank()) {
+                active = stored
+                if (!isDemoExpired) user.value = stored.profile
             }
         }
     }
+    suspend fun awaitReady() { loaded.await() }
 
-    suspend fun startDemo() {
-        val user = AuthUser(name = "Demo User", email = null, isDemo = true)
-        _currentUser.value = user
-        _demoStartDate = System.currentTimeMillis()
-        context.authDataStore.edit { prefs ->
-            prefs[KEY_USER] = json.encodeToString(user)
-            prefs[KEY_DEMO_START] = _demoStartDate
+    fun owner(): String {
+        val profile = checkNotNull(currentUser.value)
+        check(active?.profile?.id == profile.id && !isDemoExpired)
+        return profile.id
+    }
+
+    private fun save(next: Session) {
+        val encoded = PrivateStore.seal("auth", "session", Json.encodeToString(next))
+        val edit = vault.edit().putString("active", encoded)
+        if (next.profile.isDemo == true) edit.putLong("first_trial", next.started)
+        check(edit.commit())
+        active = next
+        user.value = next.profile
+    }
+
+    suspend fun startDemo() = withContext(Dispatchers.IO) {
+        awaitReady()
+        mutex.withLock {
+            check(user.value == null)
+            val now = System.currentTimeMillis()
+            val start = vault.getLong("first_trial", now)
+            check(now - start in 0 until TRIAL) { "Your three-day preview has ended." }
+            save(Session(AuthUser(UUID.randomUUID().toString(), name = "Guest", isDemo = true), start))
         }
     }
 
-    suspend fun signOut() {
-        _currentUser.value = null
-        context.authDataStore.edit { prefs ->
-            prefs.remove(KEY_USER)
-            prefs.remove(KEY_DEMO_START)
+    private fun exchange(route: String, input: JSONObject, guest: Boolean, expected: String? = null): Session {
+        val url = Config.SUPABASE_URL.trimEnd('/')
+        require(url.startsWith("https://") && Config.SUPABASE_ANON_KEY.startsWith("sb_publishable_"))
+        val request = Request.Builder().url("$url/auth/v1/$route")
+            .header("apikey", Config.SUPABASE_ANON_KEY)
+            .post(input.toString().toRequestBody("application/json".toMediaType())).build()
+        val result = client.newCall(request).execute().use {
+            check(it.isSuccessful)
+            JSONObject(it.body!!.string())
         }
+        val u = result.getJSONObject("user")
+        val id = UUID.fromString(u.getString("id")).toString()
+        require(u.getBoolean("is_anonymous") == guest && (expected == null || id == expected))
+        val access = result.getString("access_token")
+        val refresh = result.getString("refresh_token")
+        require(access.isNotBlank() && refresh.isNotBlank())
+        val now = System.currentTimeMillis()
+        val email = if (guest) null else u.getString("email")
+        return Session(AuthUser(id, email?.substringBefore('@') ?: "Guest", email, guest), now,
+            id, access, refresh, now + 1000L * result.getLong("expires_in").coerceIn(1, 86400))
+    }
+
+    suspend fun signIn(email: String, password: String) = authenticate("token?grant_type=password", email, password, null)
+    suspend fun signUp(email: String, password: String, name: String) = authenticate("signup", email, password, name)
+
+    private suspend fun authenticate(route: String, email: String, password: String, name: String?): Result<AuthUser> =
+        withContext(Dispatchers.IO) {
+            awaitReady()
+            mutex.withLock {
+                try {
+                    check(user.value == null)
+                    val input = JSONObject().put("email", email.trim()).put("password", password)
+                    if (name != null) input.put("data", JSONObject().put("name", name))
+                    val session = exchange(route, input, false)
+                    save(session)
+                    Result.success(session.profile)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    Result.failure(IllegalStateException("Couldn’t verify this account. Check your sign-in details and connection."))
+                }
+            }
+        }
+
+    /** Called only after a user enables cloud chat. Never mint a new guest on refresh failure. */
+    suspend fun accessToken(expectedOwner: String): String? = withContext(Dispatchers.IO) {
+        awaitReady()
+        mutex.withLock {
+            val session = active ?: return@withLock null
+            if (isDemoExpired || user.value?.id != expectedOwner || session.profile.id != expectedOwner) return@withLock null
+            if (session.expires > System.currentTimeMillis() + 60_000L) return@withLock session.access
+            try {
+                val response = if (session.serverId == null && session.profile.isDemo == true) {
+                    exchange("signup", JSONObject().put("data", JSONObject()), true)
+                } else {
+                    check(session.refresh.isNotBlank())
+                    exchange("token?grant_type=refresh_token", JSONObject().put("refresh_token", session.refresh),
+                        session.profile.isDemo == true, session.serverId)
+                }
+                if (isDemoExpired || user.value?.id != expectedOwner) return@withLock null
+                save(response.copy(profile = session.profile, started = session.started))
+                response.access
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+        }
+    }
+
+    suspend fun signOut() = withContext(Dispatchers.IO) {
+        awaitReady()
+        mutex.withLock {
+            val previous = active
+            check(vault.edit().remove("active").commit())
+            active = null
+            user.value = null
+            previous?.let {
+                WorkManager.getInstance(context).cancelAllWorkByTag("max-brain-" + it.profile.id)
+            }
+            BriefingService.cancelBriefing(context)
+            NotificationManagerCompat.from(context).cancelAll()
+            if (!previous?.access.isNullOrBlank()) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching {
+                        val request = Request.Builder().url(Config.SUPABASE_URL + "/auth/v1/logout?scope=local")
+                            .header("apikey", Config.SUPABASE_ANON_KEY)
+                            .header("Authorization", "Bearer " + previous!!.access)
+                            .post(ByteArray(0).toRequestBody()).build()
+                        client.newCall(request).execute().close()
+                    }
+                }
+            }
+        }
+        Unit
     }
 
     suspend fun expireDemoIfNeeded() {
-        if (isDemoExpired) {
-            signOut()
-        }
-    }
-
-    // Supabase integration: replace stub body with real Supabase auth call
-    suspend fun signIn(email: String, password: String): Result<AuthUser> {
-        return try {
-            // TODO: Replace with Supabase auth: supabaseClient.auth.signInWith(Email) { ... }
-            val user = AuthUser(name = email.substringBefore("@"), email = email, isDemo = false)
-            _currentUser.value = user
-            context.authDataStore.edit { prefs ->
-                prefs[KEY_USER] = json.encodeToString(user)
-            }
-            Result.success(user)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    // Supabase integration: replace stub body with real Supabase sign-up call
-    suspend fun signUp(email: String, password: String, name: String): Result<AuthUser> {
-        return try {
-            // TODO: Replace with Supabase auth: supabaseClient.auth.signUpWith(Email) { ... }
-            val user = AuthUser(name = name, email = email, isDemo = false)
-            _currentUser.value = user
-            context.authDataStore.edit { prefs ->
-                prefs[KEY_USER] = json.encodeToString(user)
-            }
-            Result.success(user)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        awaitReady()
+        if (isDemoExpired) signOut()
     }
 
     companion object {
-        private val KEY_USER = stringPreferencesKey("auth_user")
-        private val KEY_DEMO_START = longPreferencesKey("demo_start_date")
-        private const val DEMO_TRIAL_MS = 3L * 24 * 60 * 60 * 1000
-        private const val DAY_MS = 24L * 60 * 60 * 1000
-
-        @Volatile private var INSTANCE: AuthRepository? = null
-        fun getInstance(context: Context): AuthRepository =
-            INSTANCE ?: synchronized(this) {
-                INSTANCE ?: AuthRepository(context.applicationContext).also { INSTANCE = it }
-            }
+        private const val DAY = 86_400_000L
+        private const val TRIAL = 3 * DAY
+        @Volatile private var instance: AuthRepository? = null
+        fun getInstance(context: Context): AuthRepository = instance ?: synchronized(this) {
+            instance ?: AuthRepository(context.applicationContext).also { instance = it }
+        }
     }
 }

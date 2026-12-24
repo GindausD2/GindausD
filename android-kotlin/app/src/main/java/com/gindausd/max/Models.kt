@@ -14,6 +14,7 @@ data class Message(
 
 @Serializable
 data class AuthUser(
+    val id: String,
     val name: String? = null,
     val email: String? = null,
     val isDemo: Boolean? = false
@@ -27,7 +28,9 @@ data class AppSettings(
     val preferredVoice: String = "female",
     val briefingEnabled: Boolean = false,
     val briefingHour: Int = 8,
-    val briefingMinute: Int = 0
+    val briefingMinute: Int = 0,
+    val cloudConsent: Boolean = false,
+    val allowNetworkRecognition: Boolean = false
 )
 
 @Serializable
@@ -44,6 +47,7 @@ data class Note(
     val id: String,
     val title: String,
     val content: String,
+    val idea: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -60,7 +64,9 @@ data class Reminder(
     val id: String,
     val title: String,
     val body: String,
-    val fireDate: Long,
+    val fireDate: Long = 0L,
+    val completed: Boolean = false,
+    val priority: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
 

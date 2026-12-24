@@ -2,289 +2,228 @@ package com.gindausd.max.services
 
 import com.gindausd.max.Config
 import com.gindausd.max.Message
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
-import org.json.JSONObject
+import okio.BufferedSource
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 sealed class ClaudeChunk {
     data class Text(val text: String) : ClaudeChunk()
-    data class ToolStart(val name: String) : ClaudeChunk()
-    data class ToolDone(val name: String, val inputJson: String) : ClaudeChunk()
+    object Reset : ClaudeChunk()
     object Done : ClaudeChunk()
     data class Error(val message: String) : ClaudeChunk()
 }
 
+private class ChatFailure(val notice: String) : IOException()
+
+/** Native Max transport. Model selection, access checks and quotas belong to the Max server. */
+internal object MaxChatProtocol {
+    private const val MAX_LINE = 131072L
+    private const val MAX_BYTES = 1048576L
+    private const val MAX_TEXT = 24000
+
+    fun request(
+        baseUrl: String,
+        messages: List<Message>,
+        image: ByteArray?,
+        token: String?,
+        consent: Boolean
+    ): Request {
+        if (!consent) throw ChatFailure("Review cloud AI privacy in Max settings first.")
+        if (token.isNullOrBlank() || token.any { it.code !in 33..126 }) {
+            throw ChatFailure("Sign in to Max to use cloud chat.")
+        }
+        val url = baseUrl.trimEnd('/').toHttpUrlOrNull()
+        if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            url.query != null || url.fragment != null) {
+            throw ChatFailure("Cloud chat is unavailable in this build.")
+        }
+
+        // Take only this request. Earlier turns can contain private local recall or task results.
+        val turn = messages.lastOrNull()
+        if (turn == null || turn.role != "user" || turn.isStreaming ||
+            (turn.content.isBlank() && image == null) || turn.content.length > MAX_TEXT) {
+            throw ChatFailure("Send a short message or choose a photo.")
+        }
+        if (image != null && (image.size !in 5..300000 ||
+                    image[0] != 0xFF.toByte() || image[1] != 0xD8.toByte() || image[2] != 0xFF.toByte() ||
+                    image[image.size - 2] != 0xFF.toByte() || image.last() != 0xD9.toByte())) {
+            throw ChatFailure("Choose a smaller JPEG photo.")
+        }
+        val body = buildJsonObject {
+            put("stream", true)
+            put("context", "Give a concise spoken answer. No device actions or stored memories are available in this chat. Never claim an action was taken.")
+            putJsonArray("tools") {}
+            putJsonArray("messages") {
+                addJsonObject {
+                    put("role", "user")
+                    if (image == null) put("content", turn.content)
+                    else putJsonArray("content") {
+                        addJsonObject {
+                            put("type", "image")
+                            putJsonObject("source") {
+                                put("type", "base64")
+                                put("media_type", "image/jpeg")
+                                put("data", Base64.getEncoder().encodeToString(image))
+                            }
+                        }
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", turn.content.ifBlank { "Describe this photo." })
+                        }
+                    }
+                }
+            }
+        }
+        return Request.Builder()
+            .url(url.newBuilder().addPathSegments("v1/messages").build())
+            .header("Authorization", "Bearer " + token)
+            .header("X-Max-OpenAI-Consent", "1")
+            .header("Accept", "text/event-stream")
+            .header("Cache-Control", "no-store")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+    }
+
+    /** Accept only the Max server's bounded text frames, followed by end_turn and message_stop. */
+    suspend fun read(source: BufferedSource, onText: suspend (String) -> Unit) {
+        var bytes = 0L
+        var length = 0
+        var hasText = false
+        var ended = false
+        val decoder = Charsets.UTF_8.newDecoder()
+        fun line(): String {
+            val size = source.indexOf(10.toByte(), 0L, MAX_LINE + 1)
+            require(size >= 0)
+            bytes += size + 1
+            require(bytes <= MAX_BYTES)
+            val value = decoder.decode(ByteBuffer.wrap(source.readByteArray(size))).toString()
+            source.skip(1)
+            return value.removeSuffix("\r")
+        }
+        while (!source.exhausted()) {
+            currentCoroutineContext().ensureActive()
+            val event = line()
+            if (event.isEmpty() || event.startsWith(":")) continue
+            require(event.startsWith("event:"))
+            val name = event.substringAfter(':').trim()
+            val data = line()
+            require(data.startsWith("data:") && line().isEmpty())
+            val obj = Json.parseToJsonElement(data.substringAfter(':')).jsonObject
+            require(obj["type"] == JsonPrimitive(name) && !obj.containsKey("error"))
+            when (name) {
+                "content_block_delta" -> {
+                    require(!ended && obj["index"] == JsonPrimitive(0))
+                    val delta = obj.getValue("delta").jsonObject
+                    require(delta["type"] == JsonPrimitive("text_delta"))
+                    val text = delta["text"] as? JsonPrimitive
+                    require(text != null && text.isString)
+                    length += text.content.length
+                    require(length <= MAX_TEXT)
+                    hasText = hasText || text.content.isNotBlank()
+                    if (text.content.isNotEmpty()) onText(text.content)
+                }
+                "message_delta" -> {
+                    require(!ended && hasText)
+                    require(obj.getValue("delta").jsonObject["stop_reason"] == JsonPrimitive("end_turn"))
+                    ended = true
+                }
+                "message_stop" -> {
+                    require(ended && source.exhausted())
+                    return
+                }
+                // Never interpret tool frames, malformed responses or error bodies as user-facing text.
+                else -> throw IOException()
+            }
+        }
+        throw IOException()
+    }
+}
+
 class ClaudeService private constructor() {
-
     private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .callTimeout(50, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
         .build()
-
-    private val systemPrompt = """
-You are Max, an intelligent AI personal assistant. You are helpful, friendly, and concise.
-You have access to various tools to help users with their daily tasks.
-When using tools, explain what you're doing in a natural, conversational way.
-Keep responses concise and actionable. Use a warm, professional tone.
-If you don't have enough information to use a tool, ask for clarification.
-""".trimIndent()
-
-    private val tools = buildToolDefinitions()
 
     suspend fun streamMessage(
         messages: List<Message>,
         imageData: ByteArray?,
+        accessToken: String?,
+        consent: Boolean,
         onChunk: (ClaudeChunk) -> Unit
-    ) = withContext(Dispatchers.IO) {
+    ): Unit = withContext(Dispatchers.Main.immediate) {
         try {
-            val messagesArray = JSONArray()
-            for (msg in messages) {
-                val msgObj = JSONObject()
-                msgObj.put("role", msg.role)
-                if (imageData != null && msg == messages.last() && msg.role == "user") {
-                    val contentArray = JSONArray()
-                    val imageObj = JSONObject()
-                    imageObj.put("type", "image")
-                    val sourceObj = JSONObject()
-                    sourceObj.put("type", "base64")
-                    sourceObj.put("media_type", "image/jpeg")
-                    sourceObj.put("data", android.util.Base64.encodeToString(imageData, android.util.Base64.NO_WRAP))
-                    imageObj.put("source", sourceObj)
-                    contentArray.put(imageObj)
-                    val textObj = JSONObject()
-                    textObj.put("type", "text")
-                    textObj.put("text", msg.content)
-                    contentArray.put(textObj)
-                    msgObj.put("content", contentArray)
-                } else {
-                    msgObj.put("content", msg.content)
-                }
-                messagesArray.put(msgObj)
+            val request = withContext(Dispatchers.Default) {
+                MaxChatProtocol.request(Config.MAX_API_BASE_URL, messages, imageData, accessToken, consent)
             }
-
-            val body = JSONObject().apply {
-                put("model", Config.CLAUDE_MODEL)
-                put("max_tokens", 1024)
-                put("stream", true)
-                put("system", systemPrompt)
-                put("tools", tools)
-                put("messages", messagesArray)
-            }
-
-            val request = Request.Builder()
-                .url("https://api.anthropic.com/v1/messages")
-                .addHeader("x-api-key", Config.ANTHROPIC_API_KEY)
-                .addHeader("anthropic-version", "2023-06-01")
-                .addHeader("content-type", "application/json")
-                .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-
-            val response = client.newCall(request).execute()
-            if (!response.isSuccessful) {
-                val errorBody = response.body?.string() ?: "Unknown error"
-                onChunk(ClaudeChunk.Error("HTTP ${response.code}: $errorBody"))
-                return@withContext
-            }
-
-            val source = response.body?.source() ?: run {
-                onChunk(ClaudeChunk.Error("Empty response body"))
-                return@withContext
-            }
-
-            var currentToolName: String? = null
-            var toolInputBuffer = StringBuilder()
-            var inToolInput = false
-
-            while (!source.exhausted()) {
-                val line = source.readUtf8Line() ?: break
-                if (line.startsWith("data: ")) {
-                    val data = line.removePrefix("data: ").trim()
-                    if (data == "[DONE]") break
-                    try {
-                        val obj = JSONObject(data)
-                        val type = obj.optString("type")
-                        when (type) {
-                            "content_block_start" -> {
-                                val block = obj.optJSONObject("content_block")
-                                if (block?.optString("type") == "tool_use") {
-                                    currentToolName = block.optString("name")
-                                    toolInputBuffer = StringBuilder()
-                                    inToolInput = true
-                                    onChunk(ClaudeChunk.ToolStart(currentToolName ?: ""))
-                                }
-                            }
-                            "content_block_delta" -> {
-                                val delta = obj.optJSONObject("delta")
-                                when (delta?.optString("type")) {
-                                    "text_delta" -> {
-                                        val text = delta.optString("text")
-                                        if (text.isNotEmpty()) {
-                                            onChunk(ClaudeChunk.Text(text))
-                                        }
-                                    }
-                                    "input_json_delta" -> {
-                                        if (inToolInput) {
-                                            toolInputBuffer.append(delta.optString("partial_json"))
-                                        }
-                                    }
-                                }
-                            }
-                            "content_block_stop" -> {
-                                if (inToolInput) {
-                                    inToolInput = false
-                                    onChunk(ClaudeChunk.ToolDone(
-                                        name = currentToolName ?: "",
-                                        inputJson = toolInputBuffer.toString()
-                                    ))
-                                    currentToolName = null
-                                    toolInputBuffer = StringBuilder()
-                                }
-                            }
-                            "message_stop" -> {
-                                onChunk(ClaudeChunk.Done)
-                                break
-                            }
-                            "error" -> {
-                                val error = obj.optJSONObject("error")
-                                onChunk(ClaudeChunk.Error(error?.optString("message") ?: "Stream error"))
-                                break
-                            }
+            val call = client.newCall(request)
+            coroutineScope {
+                // Cancel the socket immediately when the caller stops a turn or the account changes.
+                val stream = async(Dispatchers.IO) {
+                    call.execute().use { response ->
+                        if (response.code != 200) throw ChatFailure(when (response.code) {
+                            401 -> "Sign in to Max again."
+                            402 -> "Max needs a verified trial or subscription for cloud chat."
+                            403 -> "Review your cloud AI permissions in Max."
+                            413 -> "Try a shorter message or a smaller photo."
+                            429 -> "Max reached a request limit. Try again later."
+                            else -> "Max can't reply right now. Try again later."
+                        })
+                        val body = response.body ?: throw IOException()
+                        val type = body.contentType()
+                        require(type?.type == "text" && type.subtype == "event-stream")
+                        MaxChatProtocol.read(body.source()) { part ->
+                            withContext(Dispatchers.Main.immediate) { onChunk(ClaudeChunk.Text(part)) }
                         }
-                    } catch (e: Exception) {
-                        // Skip malformed SSE lines
                     }
                 }
+                try {
+                    stream.await()
+                } finally {
+                    if (!stream.isCompleted) call.cancel()
+                }
             }
-        } catch (e: Exception) {
-            onChunk(ClaudeChunk.Error(e.message ?: "Unknown error"))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            onChunk(ClaudeChunk.Reset)
+            val notice = (failure as? ChatFailure)?.notice ?: "Max couldn't finish this reply. Try again."
+            onChunk(ClaudeChunk.Error(notice))
+            return@withContext
         }
-    }
-
-    private fun buildToolDefinitions(): JSONArray {
-        val toolList = JSONArray()
-
-        fun tool(name: String, description: String, properties: JSONObject, required: List<String> = emptyList()): JSONObject {
-            return JSONObject().apply {
-                put("name", name)
-                put("description", description)
-                put("input_schema", JSONObject().apply {
-                    put("type", "object")
-                    put("properties", properties)
-                    if (required.isNotEmpty()) put("required", JSONArray(required))
-                })
-            }
-        }
-
-        fun stringProp(desc: String) = JSONObject().apply { put("type", "string"); put("description", desc) }
-        fun intProp(desc: String) = JSONObject().apply { put("type", "integer"); put("description", desc) }
-
-        toolList.put(tool("save_note",
-            "Save a note for the user",
-            JSONObject().apply {
-                put("title", stringProp("Title of the note"))
-                put("content", stringProp("Content of the note"))
-            }, listOf("title", "content")))
-
-        toolList.put(tool("get_notes",
-            "Retrieve all saved notes",
-            JSONObject()))
-
-        toolList.put(tool("remember_fact",
-            "Remember a fact about the user",
-            JSONObject().apply {
-                put("key", stringProp("The key/category for this fact"))
-                put("value", stringProp("The value/detail to remember"))
-            }, listOf("key", "value")))
-
-        toolList.put(tool("recall_facts",
-            "Recall all remembered facts about the user",
-            JSONObject()))
-
-        toolList.put(tool("get_datetime",
-            "Get the current date and time",
-            JSONObject()))
-
-        toolList.put(tool("schedule_reminder",
-            "Schedule a reminder notification",
-            JSONObject().apply {
-                put("title", stringProp("Title of the reminder"))
-                put("body", stringProp("Body text of the reminder"))
-                put("delay_minutes", intProp("Minutes from now to fire the reminder"))
-            }, listOf("title", "body", "delay_minutes")))
-
-        toolList.put(tool("book_flight",
-            "Open flight booking for a destination",
-            JSONObject().apply {
-                put("destination", stringProp("Destination city or airport"))
-                put("origin", stringProp("Origin city or airport (optional)"))
-            }, listOf("destination")))
-
-        toolList.put(tool("book_uber",
-            "Open Uber app to book a ride",
-            JSONObject().apply {
-                put("destination", stringProp("Destination address"))
-            }, listOf("destination")))
-
-        toolList.put(tool("compose_email",
-            "Open email composer",
-            JSONObject().apply {
-                put("to", stringProp("Recipient email address"))
-                put("subject", stringProp("Email subject"))
-                put("body", stringProp("Email body"))
-            }, listOf("to")))
-
-        toolList.put(tool("make_call",
-            "Make a phone call",
-            JSONObject().apply {
-                put("phone_number", stringProp("Phone number to call"))
-            }, listOf("phone_number")))
-
-        toolList.put(tool("read_news",
-            "Get top news headlines",
-            JSONObject()))
-
-        toolList.put(tool("create_calendar_event",
-            "Create a calendar event",
-            JSONObject().apply {
-                put("title", stringProp("Event title"))
-                put("start_time", stringProp("Start time in ISO 8601 format"))
-                put("end_time", stringProp("End time in ISO 8601 format"))
-                put("location", stringProp("Event location (optional)"))
-                put("description", stringProp("Event description (optional)"))
-            }, listOf("title", "start_time", "end_time")))
-
-        toolList.put(tool("get_calendar_events",
-            "Get upcoming calendar events",
-            JSONObject().apply {
-                put("days_ahead", intProp("Number of days ahead to fetch (default 7)"))
-            }))
-
-        toolList.put(tool("get_directions",
-            "Get directions to a location",
-            JSONObject().apply {
-                put("destination", stringProp("Destination address or place name"))
-                put("origin", stringProp("Starting location (optional, uses current location)"))
-            }, listOf("destination")))
-
-        toolList.put(tool("recall_places",
-            "Recall places the user has mentioned",
-            JSONObject()))
-
-        return toolList
+        currentCoroutineContext().ensureActive()
+        onChunk(ClaudeChunk.Done)
     }
 
     companion object {
-        @Volatile private var INSTANCE: ClaudeService? = null
-        fun getInstance(): ClaudeService =
-            INSTANCE ?: synchronized(this) {
-                INSTANCE ?: ClaudeService().also { INSTANCE = it }
-            }
+        private val shared by lazy { ClaudeService() }
+        fun getInstance(): ClaudeService = shared
     }
 }

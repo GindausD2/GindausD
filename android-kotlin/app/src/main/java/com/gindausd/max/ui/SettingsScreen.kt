@@ -68,7 +68,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(
     onNavigateBack: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onBrain: () -> Unit,
+    onIntro: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -77,17 +79,28 @@ fun SettingsScreen(
     val currentUser by authRepo.currentUser.collectAsState()
 
     var settings by remember { mutableStateOf(AppSettings()) }
+    var loaded by remember { mutableStateOf(false) }
+    var warning by remember { mutableStateOf<String?>(null) }
     var showBriefingDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        settings = withContext(Dispatchers.IO) { storageRepo.loadSettings() }
+        runCatching { storageRepo.loadSettings() }
+            .onSuccess { settings = it; loaded = true }
+            .onFailure { warning = "Couldn’t unlock settings for this profile." }
     }
 
     fun saveSettings(newSettings: AppSettings) {
+        if (!loaded) return
         settings = newSettings
-        scope.launch(Dispatchers.IO) { storageRepo.saveSettings(newSettings) }
+        scope.launch {
+            try { storageRepo.saveSettings(newSettings) }
+            catch (_: Exception) {
+                warning = "Couldn’t save this change. Reopen Settings to check."
+                loaded = false
+            }
+        }
     }
 
     Box(
@@ -134,9 +147,19 @@ fun SettingsScreen(
 
             // Quick actions section
             SectionHeader("QUICK ACTIONS")
-            SettingsRow(icon = Icons.Default.Star, label = "Subscription", onClick = {})
-            SettingsRow(icon = Icons.Default.Memory, label = "Memory", onClick = {})
-            SettingsRow(icon = Icons.Default.Lock, label = "Privacy", onClick = {})
+            SettingsRow(icon = Icons.Default.Memory, label = "Max Brain", onClick = onBrain)
+            SettingsRow(icon = Icons.Default.Star, label = "How to use Max", onClick = onIntro)
+            warning?.let { Text(it, Modifier.padding(16.dp)) }
+            SectionHeader("PRIVACY")
+            Text("Cloud chat sends the current message and any attached photo through Max to OpenAI. It creates a Supabase guest session for a preview. Saved skills and facts stay on this device.",
+                Modifier.padding(horizontal = 16.dp), color = Color(0xFFADC3D6))
+            SettingsToggleRow(icon = Icons.Default.Lock, label = "Allow cloud chat",
+                checked = settings.cloudConsent, onCheckedChange = { saveSettings(settings.copy(cloudConsent = it)) })
+            Text("If offline recognition is unavailable, Android’s speech service may process your voice online. Leave this off to use only on-device recognition or typing.",
+                Modifier.padding(horizontal = 16.dp), color = Color(0xFFADC3D6))
+            SettingsToggleRow(icon = Icons.Default.RecordVoiceOver, label = "Allow online recognition",
+                checked = settings.allowNetworkRecognition,
+                onCheckedChange = { saveSettings(settings.copy(allowNetworkRecognition = it)) })
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -191,8 +214,8 @@ fun SettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Version", color = Color(0xFF8A7A6A), fontSize = 15.sp)
-                Text("1.0.0", color = Color.White, fontSize = 15.sp)
+                Text("Version", color = Color(0xFF9BB2C8), fontSize = 15.sp)
+                Text(com.gindausd.max.BuildConfig.VERSION_NAME, color = Color.White, fontSize = 15.sp)
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -235,7 +258,7 @@ fun SettingsScreen(
     if (showSignOutDialog) {
         ConfirmDialog(
             title = "Sign Out",
-            message = "Are you sure you want to sign out?",
+            message = if (currentUser?.isDemo == true) "You’ll lose access to this local guest profile. Export your Brain data first if you want to keep it." else "Sign out of Max on this device?",
             confirmText = "Sign Out",
             onConfirm = {
                 scope.launch {
@@ -253,7 +276,7 @@ fun SettingsScreen(
             message = "This will permanently delete all conversation history. This cannot be undone.",
             confirmText = "Clear",
             onConfirm = {
-                scope.launch(Dispatchers.IO) { storageRepo.saveMessages(emptyList()) }
+                scope.launch(Dispatchers.IO) { storageRepo.clearHistory() }
                 showClearDialog = false
             },
             onDismiss = { showClearDialog = false }
@@ -295,7 +318,7 @@ private fun ProfileHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(text = name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (email.isNotBlank()) {
-                Text(text = email, color = Color(0xFF8A7A6A), fontSize = 13.sp)
+                Text(text = email, color = Color(0xFF9BB2C8), fontSize = 13.sp)
             }
         }
 
@@ -333,7 +356,7 @@ private fun ProfileHeader(
 private fun SectionHeader(title: String) {
     Text(
         text = title,
-        color = Color(0xFF8A7A6A),
+        color = Color(0xFF9BB2C8),
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
@@ -385,7 +408,7 @@ private fun SettingsToggleRow(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = OrangePrimary,
                 uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = Color(0xFF3D2E18)
+                uncheckedTrackColor = Color(0xFF284159)
             )
         )
     }
@@ -420,11 +443,11 @@ private fun BriefingTimeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1A1008),
+        containerColor = Color(0xFF101C2B),
         title = { Text("Briefing Time", color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
             Column {
-                Text("Set your daily morning briefing time:", color = Color(0xFF8A7A6A), fontSize = 14.sp)
+                Text("Set your daily morning briefing time:", color = Color(0xFF9BB2C8), fontSize = 14.sp)
                 Spacer(modifier = Modifier.height(16.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -471,7 +494,7 @@ private fun BriefingTimeDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color(0xFF8A7A6A))
+                Text("Cancel", color = Color(0xFF9BB2C8))
             }
         }
     )
@@ -487,9 +510,9 @@ private fun ConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1A1008),
+        containerColor = Color(0xFF101C2B),
         title = { Text(title, color = Color.White, fontWeight = FontWeight.Bold) },
-        text = { Text(message, color = Color(0xFF8A7A6A), fontSize = 14.sp) },
+        text = { Text(message, color = Color(0xFF9BB2C8), fontSize = 14.sp) },
         confirmButton = {
             Button(
                 onClick = onConfirm,
@@ -498,7 +521,7 @@ private fun ConfirmDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color(0xFF8A7A6A))
+                Text("Cancel", color = Color(0xFF9BB2C8))
             }
         }
     )

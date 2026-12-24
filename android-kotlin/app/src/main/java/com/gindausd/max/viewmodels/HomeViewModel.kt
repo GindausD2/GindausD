@@ -2,317 +2,219 @@ package com.gindausd.max.viewmodels
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.gindausd.max.Conversation
-import com.gindausd.max.ConversationState
-import com.gindausd.max.Message
-import com.gindausd.max.OrbState
-import com.gindausd.max.data.StorageRepository
-import com.gindausd.max.ui.widget.MaxGlanceWidget
-import com.gindausd.max.services.ClaudeChunk
-import com.gindausd.max.services.ClaudeService
-import com.gindausd.max.services.ToolsService
-import com.gindausd.max.services.VoiceService
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import com.gindausd.max.*
+import com.gindausd.max.brain.BrainCommand
+import com.gindausd.max.data.*
+import com.gindausd.max.services.*
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
-
+    private val auth = AuthRepository.getInstance(application)
     private val storage = StorageRepository.getInstance(application)
-    private val claude = ClaudeService.getInstance()
     private val voice = VoiceService.getInstance(application)
-    private val tools = ToolsService.getInstance()
-    private val appContext = application.applicationContext
+    private var turn: Job? = null
+    private val transcript = MutableStateFlow<List<Message>>(emptyList())
+    val messages = transcript.asStateFlow()
+    private val status = MutableStateFlow(ConversationState.IDLE)
+    val conversationState = status.asStateFlow()
+    private val notice = MutableStateFlow<String?>(null)
+    val errorMessage = notice.asStateFlow()
+    private val brainRequest = MutableStateFlow<String?>(null)
+    val brain = brainRequest.asStateFlow()
+    val image = MutableStateFlow<Bitmap?>(null)
+    val draft = MutableStateFlow("")
+    private var restore: Job? = null
 
-    private val _messages = MutableStateFlow<List<Message>>(emptyList())
-    val messages: StateFlow<List<Message>> = _messages.asStateFlow()
+    private fun active() = auth.currentUser.value?.id == storage.owner && !auth.isDemoExpired
 
-    private val _conversationState = MutableStateFlow(ConversationState.IDLE)
-    val conversationState: StateFlow<ConversationState> = _conversationState.asStateFlow()
-
-    private val _orbState = MutableStateFlow(OrbState.IDLE)
-    val orbState: StateFlow<OrbState> = _orbState.asStateFlow()
-
-    private val _streamingText = MutableStateFlow("")
-    val streamingText: StateFlow<String> = _streamingText.asStateFlow()
-
-    private val _isTranscribing = MutableStateFlow(false)
-    val isTranscribing: StateFlow<Boolean> = _isTranscribing.asStateFlow()
-
-    private val _pendingImage = MutableStateFlow<Bitmap?>(null)
-    val pendingImage: StateFlow<Bitmap?> = _pendingImage.asStateFlow()
-
-    private val _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
-
-    init {
-        loadMessages()
-    }
-
-    fun loadMessages() {
-        viewModelScope.launch {
-            val msgs = withContext(Dispatchers.IO) { storage.loadMessages() }
-            _messages.value = msgs
+    fun restoreHistory() {
+        if (status.value != ConversationState.IDLE || !active()) return
+        restore?.cancel()
+        restore = viewModelScope.launch {
+            try { transcript.value = storage.loadMessages() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { notice.value = "Couldn’t load this conversation." }
         }
     }
 
-    fun handleOrbTap() {
-        when (_conversationState.value) {
-            ConversationState.IDLE -> startListening()
-            ConversationState.LISTENING -> stopListeningAndProcess()
-            ConversationState.SPEAKING -> {
-                voice.stopSpeaking()
-                setState(ConversationState.IDLE)
-            }
-            ConversationState.THINKING -> {
-                // Cannot cancel mid-stream easily; ignore
-            }
-        }
+    fun handledBrain() { brainRequest.value = null }
+    fun dismissError() { notice.value = null }
+
+    fun stop() {
+        turn?.cancel()
+        voice.cancelListening()
+        voice.stopSpeaking()
+        status.value = ConversationState.IDLE
+        transcript.value = transcript.value.filterNot { it.isStreaming }
     }
 
-    private fun startListening() {
-        setState(ConversationState.LISTENING)
-        _isTranscribing.value = true
-
-        voice.startListening { result ->
-            _isTranscribing.value = false
-            if (result != null && result.isNotBlank()) {
-                viewModelScope.launch {
-                    addUserMessage(result)
-                    val imageData = _pendingImage.value?.toJpegBytes()
-                    _pendingImage.value = null
-                    streamResponse(result, imageData)
+    fun listen() {
+        if (status.value != ConversationState.IDLE || !active()) return
+        status.value = ConversationState.LISTENING
+        turn = viewModelScope.launch {
+            try {
+                val options = storage.loadSettings()
+                if (!active()) return@launch
+                if (!options.allowNetworkRecognition && !voice.hasOnDeviceRecognition()) {
+                    notice.value = "Offline speech is unavailable. Type, or allow Android speech services in Settings."
+                    status.value = ConversationState.IDLE
+                    return@launch
                 }
-            } else {
-                setState(ConversationState.IDLE)
-            }
-        }
-    }
-
-    private fun stopListeningAndProcess() {
-        voice.stopListening()
-        _isTranscribing.value = false
-        setState(ConversationState.IDLE)
-    }
-
-    private suspend fun addUserMessage(text: String) {
-        val msg = Message(
-            id = UUID.randomUUID().toString(),
-            role = "user",
-            content = text,
-            timestamp = System.currentTimeMillis()
-        )
-        val updated = _messages.value + msg
-        _messages.value = updated
-        withContext(Dispatchers.IO) { storage.saveMessages(updated) }
-    }
-
-    private fun streamResponse(userText: String, imageData: ByteArray?) {
-        viewModelScope.launch {
-            setState(ConversationState.THINKING)
-
-            val streamingId = UUID.randomUUID().toString()
-            val streamingMsg = Message(
-                id = streamingId,
-                role = "assistant",
-                content = "",
-                timestamp = System.currentTimeMillis(),
-                isStreaming = true
-            )
-            _messages.value = _messages.value + streamingMsg
-
-            var fullText = StringBuilder()
-            var pendingToolName: String? = null
-
-            val settings = withContext(Dispatchers.IO) { storage.loadSettings() }
-
-            claude.streamMessage(
-                messages = _messages.value.filter { !it.isStreaming && it.id != streamingId },
-                imageData = imageData
-            ) { chunk ->
-                when (chunk) {
-                    is ClaudeChunk.Text -> {
-                        fullText.append(chunk.text)
-                        _messages.value = _messages.value.map { msg ->
-                            if (msg.id == streamingId) msg.copy(content = fullText.toString())
-                            else msg
-                        }
-                    }
-                    is ClaudeChunk.ToolStart -> {
-                        pendingToolName = chunk.name
-                        val toolMsg = "Using tool: ${chunk.name}..."
-                        _messages.value = _messages.value.map { msg ->
-                            if (msg.id == streamingId) msg.copy(content = toolMsg)
-                            else msg
-                        }
-                    }
-                    is ClaudeChunk.ToolDone -> {
-                        val toolName = chunk.name
-                        val inputMap = parseToolInput(chunk.inputJson)
-                        val result = try {
-                            tools.handleToolCall(appContext, toolName, inputMap)
-                        } catch (e: Exception) {
-                            "Tool error: ${e.message}"
-                        }
-                        fullText.clear()
-                        fullText.append(result)
-                        _messages.value = _messages.value.map { msg ->
-                            if (msg.id == streamingId) msg.copy(content = result)
-                            else msg
-                        }
-                        pendingToolName = null
-                    }
-                    is ClaudeChunk.Done -> {
-                        val finalText = fullText.toString()
-                        val finalMsg = Message(
-                            id = streamingId,
-                            role = "assistant",
-                            content = finalText,
-                            timestamp = System.currentTimeMillis(),
-                            isStreaming = false
-                        )
-                        val finalList = _messages.value.map { if (it.id == streamingId) finalMsg else it }
-                        _messages.value = finalList
-                        viewModelScope.launch(Dispatchers.IO) {
-                            storage.saveMessages(finalList)
-                            MaxGlanceWidget.push(appContext, finalText)
-                        }
-
-                        if (settings.voiceEnabled && finalText.isNotBlank()) {
-                            setState(ConversationState.SPEAKING)
-                            voice.speak(finalText, settings.preferredVoice)
-                            // Poll until done speaking
-                            viewModelScope.launch {
-                                kotlinx.coroutines.delay(500)
-                                while (voice.isSpeaking) {
-                                    kotlinx.coroutines.delay(200)
-                                }
-                                setState(ConversationState.IDLE)
-                            }
-                        } else {
-                            setState(ConversationState.IDLE)
-                        }
-                    }
-                    is ClaudeChunk.Error -> {
-                        val errText = "Error: ${chunk.message}"
-                        val errMsg = Message(
-                            id = streamingId,
-                            role = "assistant",
-                            content = errText,
-                            timestamp = System.currentTimeMillis(),
-                            isStreaming = false
-                        )
-                        _messages.value = _messages.value.map { if (it.id == streamingId) errMsg else it }
-                        _errorMessage.value = chunk.message
-                        setState(ConversationState.IDLE)
+                voice.startListening(options.allowNetworkRecognition) { result ->
+                    status.value = ConversationState.IDLE
+                    if (active()) {
+                        if (result.isNullOrBlank()) notice.value = "I didn’t catch that. You can try again or type."
+                        else { draft.value = result; submit() }
                     }
                 }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                status.value = ConversationState.IDLE
+                notice.value = "Couldn’t start listening."
             }
         }
     }
 
-    fun sendTextMessage(text: String) {
-        if (text.isBlank()) return
+    fun selectPhoto(uri: Uri) {
         viewModelScope.launch {
-            addUserMessage(text)
-            streamResponse(text, null)
+            val app = getApplication<Application>()
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+                    require(options.outWidth > 0 && options.outHeight > 0)
+                    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) > 1600)
+                        options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+                    options.inJustDecodeBounds = false
+                    app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+                }.getOrNull()
+            }
+            if (!active()) return@launch
+            image.value = loaded
+            if (loaded == null) notice.value = "I couldn’t open that photo."
         }
     }
 
-    fun sendPlacesQuery() {
-        sendTextMessage("What interesting places or things to do are nearby?")
+    private fun compress(bitmap: Bitmap): ByteArray {
+        var current = bitmap
+        repeat(6) {
+            val bytes = ByteArrayOutputStream()
+            check(current.compress(Bitmap.CompressFormat.JPEG, 80, bytes))
+            if (bytes.size() <= 300000) return bytes.toByteArray()
+            current = Bitmap.createScaledBitmap(current, (current.width * 3 / 4).coerceAtLeast(1),
+                (current.height * 3 / 4).coerceAtLeast(1), true)
+        }
+        throw IllegalArgumentException()
     }
 
-    fun startMorningBriefing() {
-        sendTextMessage("Give me my morning briefing. What do I need to know to start my day?")
-    }
-
-    fun clearHistory() {
-        viewModelScope.launch {
-            _messages.value = emptyList()
-            withContext(Dispatchers.IO) { storage.saveMessages(emptyList()) }
+    fun submit() {
+        if (!active() || status.value != ConversationState.IDLE) return
+        val photo = image.value
+        val text = draft.value.trim().ifBlank { if (photo != null) "Describe this photo." else return }
+        status.value = ConversationState.THINKING
+        turn = viewModelScope.launch {
+            try {
+                val command = BrainCommand.parse(text)
+                if (command != null) {
+                    if (photo != null) {
+                        notice.value = "Remove the photo before using Max Brain."
+                        return@launch
+                    }
+                    // Memory requests and suggestions never enter cloud history or the widget.
+                    draft.value = ""
+                    brainRequest.value = text
+                    return@launch
+                }
+                val prefs = storage.loadSettings()
+                if (!prefs.cloudConsent) {
+                    notice.value = "Enable cloud chat in Settings to send this. You can use Max Brain offline."
+                    return@launch
+                }
+                val bytes = photo?.let { withContext(Dispatchers.Default) { compress(it) } }
+                val token = auth.accessToken(storage.owner)
+                if (token == null) {
+                    notice.value = "Max couldn’t verify cloud access. Your local skills are available."
+                    return@launch
+                }
+                restore?.join()
+                if (!active() || !storage.loadSettings().cloudConsent) return@launch
+                val prompt = Message(UUID.randomUUID().toString(), "user", text)
+                val reply = Message(UUID.randomUUID().toString(), "assistant", "", isStreaming = true)
+                val prior = transcript.value.takeLast(248)
+                val words = StringBuilder()
+                var done = false
+                transcript.value = prior + prompt + reply
+                draft.value = ""
+                image.value = null
+                ClaudeService.getInstance().streamMessage(listOf(prompt), bytes, token, true) { chunk ->
+                    if (!active()) throw CancellationException()
+                    when (chunk) {
+                        is ClaudeChunk.Text -> {
+                            words.append(chunk.text)
+                            transcript.value = prior + prompt + reply.copy(content = words.toString())
+                        }
+                        ClaudeChunk.Reset -> words.clear()
+                        ClaudeChunk.Done -> done = true
+                        is ClaudeChunk.Error -> notice.value = chunk.message
+                    }
+                }
+                if (!done || words.isBlank()) {
+                    transcript.value = prior
+                    draft.value = text
+                    image.value = photo
+                    return@launch
+                }
+                val answer = words.toString()
+                val saved = prior + prompt + reply.copy(content = answer, isStreaming = false)
+                storage.saveMessages(saved)
+                if (!active()) return@launch
+                transcript.value = saved
+                if (prefs.voiceEnabled) {
+                    status.value = ConversationState.SPEAKING
+                    voice.speak(answer, prefs.preferredVoice) { played ->
+                        if (!played) notice.value = "Reply ready. No offline voice is available."
+                        status.value = ConversationState.IDLE
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                transcript.value = transcript.value.filterNot { it.isStreaming }
+                notice.value = "Couldn’t complete this turn. Try again."
+            } finally {
+                if (status.value == ConversationState.THINKING) status.value = ConversationState.IDLE
+            }
         }
     }
 
-    fun startNewChat() {
-        viewModelScope.launch {
-            val currentMsgs = _messages.value
-            if (currentMsgs.isNotEmpty()) {
-                val firstUserMsg = currentMsgs.firstOrNull { it.role == "user" }?.content ?: "Conversation"
-                val title = firstUserMsg.take(50)
-                val conversation = Conversation(
-                    id = UUID.randomUUID().toString(),
-                    title = title,
-                    messages = currentMsgs,
-                    startedAt = currentMsgs.firstOrNull()?.timestamp ?: System.currentTimeMillis(),
-                    updatedAt = System.currentTimeMillis()
-                )
-                withContext(Dispatchers.IO) {
-                    storage.saveConversation(conversation)
+    fun newChat() {
+        if (status.value != ConversationState.IDLE) return
+        turn = viewModelScope.launch {
+            try {
+                restore?.join()
+                val current = messages.value
+                if (current.isNotEmpty()) {
+                    storage.saveConversation(Conversation(UUID.randomUUID().toString(),
+                        current.first().content.take(50), current, current.first().timestamp))
                     storage.saveMessages(emptyList())
                 }
-            }
-            _messages.value = emptyList()
+                transcript.value = emptyList()
+                draft.value = ""
+                image.value = null
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { notice.value = "Couldn’t save your current conversation." }
         }
-    }
-
-    fun setPendingImage(bitmap: Bitmap?) {
-        _pendingImage.value = bitmap
-    }
-
-    fun sendImageMessage(bitmap: Bitmap) {
-        viewModelScope.launch {
-            val imageData = bitmap.toJpegBytes()
-            addUserMessage("[Image attached]")
-            streamResponse("Please describe and analyze this image.", imageData)
-        }
-    }
-
-    fun dismissError() {
-        _errorMessage.value = null
-    }
-
-    private fun setState(state: ConversationState) {
-        _conversationState.value = state
-        _orbState.value = when (state) {
-            ConversationState.IDLE -> OrbState.IDLE
-            ConversationState.LISTENING -> OrbState.LISTENING
-            ConversationState.THINKING -> OrbState.THINKING
-            ConversationState.SPEAKING -> OrbState.SPEAKING
-        }
-    }
-
-    private fun parseToolInput(inputJson: String): Map<String, Any> {
-        if (inputJson.isBlank()) return emptyMap()
-        return try {
-            val obj = JSONObject(inputJson)
-            val result = mutableMapOf<String, Any>()
-            for (key in obj.keys()) {
-                result[key] = obj.get(key)
-            }
-            result
-        } catch (e: Exception) {
-            emptyMap()
-        }
-    }
-
-    private fun Bitmap.toJpegBytes(): ByteArray {
-        val stream = ByteArrayOutputStream()
-        compress(Bitmap.CompressFormat.JPEG, 85, stream)
-        return stream.toByteArray()
     }
 
     override fun onCleared() {
+        stop()
+        voice.release()
         super.onCleared()
-        voice.stopSpeaking()
-        voice.stopListening()
     }
 }
