@@ -83,13 +83,14 @@ sleep 7
 capture System-Compact
 sleep 10
 capture System-Settled
-if ! "${build[@]}" -scheme MaxIslandScreenshots -only-testing:MaxIslandSurfaceTests \
+if ! TEST_RUNNER_MAX_ISLAND_CAPTURE_STATE="$state" "${build[@]}" -scheme MaxIslandScreenshots -only-testing:MaxIslandSurfaceTests \
     -resultBundlePath build/Surfaces.xcresult test; then
   echo "::warning::System gesture capture unavailable. Check the component renders and ActivityKit state separately."
 fi
 xcrun xcresulttool export attachments --path build/Surfaces.xcresult --output-path "$out/Gestures" || \
   echo "::warning::No gesture screenshots exported."
 xcrun xcresulttool get test-results summary --path build/Surfaces.xcresult >"$out/Surfaces.json" || true
+xcrun xcresulttool get test-results tests --path build/Surfaces.xcresult >"$out/SurfaceTests.json" || true
 xcrun simctl uninstall "$udid" com.gindausd.max
 "${build[@]}" -scheme MaxIslandScreenshots -only-testing:MaxIslandSnapshotTests \
   -resultBundlePath build/Regions.xcresult test || fail=1
