@@ -1,10 +1,10 @@
-#if os(macOS) || os(watchOS)
+#if os(macOS) || os(watchOS) || os(iOS)
 import SwiftUI
 import CloudKit
 import Combine
 #if os(macOS)
 import AppKit
-#else
+#elseif os(watchOS)
 import WatchKit
 #endif
 
@@ -17,7 +17,13 @@ struct WatchMacRequestView: View {
     @State private var operation: Task<Void, Never>?
     @State private var failure: String?
     @State private var draft = ""
-    #if os(watchOS)
+    #if DEBUG && os(macOS)
+    @State private var showReview = false
+    #endif
+    #if os(iOS)
+    @ObservedObject private var auth = AuthService.shared
+    #endif
+    #if !os(macOS)
     @State private var action = WatchMacRequest.Action.plan
     #endif
 
@@ -36,7 +42,7 @@ struct WatchMacRequestView: View {
                             Text(verbatim: request.draft).privacySensitive()
                         }
                         #if os(macOS)
-                        Text("Match the request number on your Watch before approving.").font(.caption)
+                        Text("Match the request number on the requesting device before approving.").font(.caption)
                         Button(request.action == .codexDraft ? "Accept draft" : "Approve and open") {
                             run { account in try await approve(request, account: account) }
                         }.buttonStyle(.borderedProminent)
@@ -53,6 +59,10 @@ struct WatchMacRequestView: View {
                     Divider()
                     Text("Select and copy this draft into your chosen Codex workspace. Review it before sending.").font(.caption)
                     Text(verbatim: draft).textSelection(.enabled).privacySensitive()
+                    #if DEBUG
+                    Button("Review with local Codex…") { showReview = true }
+                        .sheet(isPresented: $showReview) { CodexReviewView(draft: draft) }
+                    #endif
                     Button("Dismiss draft") { draft = "" }
                 }
                 #else
@@ -77,7 +87,11 @@ struct WatchMacRequestView: View {
                             try await WatchMacMailbox.submit(item, owner: account)
                             request = item
                             draft = ""
+                            #if os(watchOS)
                             WKInterfaceDevice.current().play(.success)
+                            #elseif os(iOS)
+                            showStatus(item)
+                            #endif
                         }
                     }.disabled(makeRequest() == nil)
                 }
@@ -100,8 +114,10 @@ struct WatchMacRequestView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(12)) } catch { return }
                 guard scene == .active, failure == nil, owner != nil else { continue }
-                #if os(watchOS)
+                #if !os(macOS)
                 guard request?.pending == true else { continue }
+                #else
+                guard draft.isEmpty else { continue }
                 #endif
                 refresh()
             }
@@ -110,6 +126,9 @@ struct WatchMacRequestView: View {
             reset()
             dismiss()
         }
+        #if os(iOS)
+        .onChange(of: auth.currentUser?.id) { _, _ in reset(); dismiss() }
+        #endif
         .onDisappear { reset() }
     }
 
@@ -121,7 +140,7 @@ struct WatchMacRequestView: View {
         case .declined: "Declined on Mac."
         case .opened: "The requested apps opened on Mac."
         case .unverified: "Couldn’t verify every app. Check the Mac."
-        case .draftReady: "Draft received on Mac. Nothing was sent to Codex."
+        case .draftReady: "Draft received on Mac. Check the Mac for review status."
         }
     }
 
@@ -131,6 +150,9 @@ struct WatchMacRequestView: View {
         owner = nil
         request = nil
         draft = ""
+        #if DEBUG && os(macOS)
+        showReview = false
+        #endif
         failure = nil
     }
 
@@ -149,7 +171,11 @@ struct WatchMacRequestView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 request = nil
+                #if os(iOS)
+                failure = "Check iCloud and the Max account link in Thoughts, then refresh. Linking also syncs your thoughts."
+                #else
                 failure = "Couldn’t confirm the latest request. Refresh before retrying. Check iCloud on both devices."
+                #endif
             }
         }
     }
@@ -162,6 +188,8 @@ struct WatchMacRequestView: View {
             if let previous = request, let value, previous.id == value.id, previous.phase != value.phase {
                 WKInterfaceDevice.current().play(.notification)
             }
+            #elseif os(iOS)
+            if let value, value != request { showStatus(value) }
             #endif
             request = value
         }
@@ -172,10 +200,20 @@ struct WatchMacRequestView: View {
             let changed = try await WatchMacMailbox.update(reviewed, to: phase, owner: account)
             try Task.checkCancellation()
             request = changed
+            #if os(iOS)
+            showStatus(changed)
+            #endif
         }
     }
 
-    #if os(watchOS)
+    #if os(iOS)
+    private func showStatus(_ item: WatchMacRequest) {
+        LiveActivityService.shared.showReceipt(.init(kind: .device, line1: "Mac request",
+            line2: status(item.phase), iconName: "laptopcomputer"))
+    }
+    #endif
+
+    #if !os(macOS)
     private func makeRequest() -> WatchMacRequest? {
         try? WatchMacRequest(action: action, draft: action == .codexDraft ? draft : "", now: Date())
     }

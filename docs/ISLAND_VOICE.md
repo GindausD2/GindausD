@@ -40,3 +40,19 @@ For signed CloudKit testing, confirm the linked private database in `iCloud.com.
 ## Mac meeting notes
 
 On macOS 26 or later, open **Meeting Notes** from the Max window, choose the call app in the macOS picker, and tell participants before recording. Verify speech before and after 4-, 10-, and 30-second pauses, mic and call audio together, and a route change mid-call. Stop, review the chronological transcript, then save and verify the recording’s original start time in Thoughts. The transcript identifies microphone and call audio channels. Individual speakers within a channel are not identified.
+
+## Background conversation acceptance
+
+Activate Max registers one user initiated recording. The shortcut can return once recording and the listening activity are both active. The host removes the microphone tap at each endpoint, keeps the same audio route for the reply and requests finite background time for recognition and speech preparation. An expired request must end the session. Max does not loop silent audio or restart after interruption.
+
+Use a signed build on a real phone. After granting permissions, leave Max, open another app and hold the Island. Tap the Max logo. Check the microphone indicator while asking a question, verify it goes out during processing and listen for the complete reply. With continuous conversation enabled, ask one follow up. Turn the option off and verify there is no follow up recording for ordinary answers. Repeat from the Action Button after a cold launch and on the Duo outer display. Verify Stop, headset removal, phone interruption, sign out and dismissal of the Live Activity each release audio. A simulator fixture that reports listening only verifies the display state.
+
+With Saved Memory and spoken replies enabled, say “Remember my color is glacier blue.” Wait for the readback and say “Confirm.” Try “Color?” after relaunch. Repeat with a different value and say “Cancel.” Confirm that the first value remains and that a separate project color never changes. Turn off voice text and inspect both the Lock Screen and expanded Island for hidden values. Short personal statements can be approved by voice. Use the full Memory view for complex changes. A local lookup can still use the selected speech provider for readback.
+
+## Device requests
+
+Use the same private iCloud account for Max on the Watch and Mac. For iPhone or iPad, use a Max account already linked to that iCloud account through Thoughts. Linking also syncs thoughts. From **Mac requests** on the Watch or in Devices on iPhone or iPad, request Calendar and Reminders, TextEdit or a Codex draft. On Mac, open **Device requests**, compare the request number and approve or decline. The Mac checks the built in app location and verifies the launch. The request view refreshes while open. No background push is assumed.
+
+Test with the private CloudKit record type `MaxWatchRequest` and an encrypted Bytes field named `payload`. The single record `max-watch-request-v1` uses a five minute approval window. Concurrent clients must not overwrite an outstanding request. Check cancellation before approval, simultaneous claims on two Macs, iCloud account changes, offline expiry and an app launch failure. A draft is removed from the shared payload on claim, decline or cancellation. After expiry it is cleared on the next successful read or replacement. Review CloudKit schema promotion separately before release.
+
+A draft accepted on Mac is not a completed agent task. See the [local Codex developer preview](../ios-swift/AgentConnect.md) for the separate review and approval step.

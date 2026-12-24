@@ -73,3 +73,12 @@ final class IslandReplyBudget {
         end?()
     }
 }
+
+/// A cold launch initially puts storage into a signed-out scope. Only an
+/// actual restoration of the last account can retain the existing activity.
+enum IslandRestoration {
+    static func canResume(restoring: Bool, hadUser: Bool, previousScope: String, userID: String?) -> Bool {
+        guard restoring, !hadUser, let userID, UUID(uuidString: userID) != nil else { return false }
+        return previousScope == userID
+    }
+}

@@ -25,10 +25,11 @@ final class IslandVoiceTurn {
     private var awaitingConfirmation: Bool { factProposal != nil || reminderProposal != nil || calendarProposal != nil || promise != nil }
     private var thoughtAction: String?
     private var thoughtState: MaxActivityAttributes.ContentState.ThoughtCaptureState?
-    private var recentConversation: (scope: String, messages: [Message], expires: Date)?
-    private var privateReply: (id: UUID, scope: String, answer: String, expiry: Date)?
+    private var recentConversation: (scope: String, messages: [Message], expires: Date, generation: UUID?)?
+    private var privateReply: (id: UUID, scope: String, answer: String, expiry: Date, generation: UUID?)?
     func readReply(_ id: UUID, scope: String, now: Date = .now) -> String? {
-        guard let value = privateReply, value.id == id, value.scope == scope, value.expiry > now else { return nil }
+        guard let value = privateReply, value.id == id, value.scope == scope, value.expiry > now,
+              StorageService.shared.accountScope == scope, StorageService.shared.memoryGeneration == value.generation else { return nil }
         return value.answer
     }
     private var pendingCall: (id: UUID, scope: String, target: String, expires: Date)?
@@ -36,7 +37,8 @@ final class IslandVoiceTurn {
 
     func context(for scope: String, now: Date = .now) -> [Message] {
         guard let recentConversation else { return [] }
-        guard recentConversation.scope == scope, recentConversation.expires > now else {
+        guard recentConversation.scope == scope, recentConversation.expires > now,
+              StorageService.shared.accountScope == scope, StorageService.shared.memoryGeneration == recentConversation.generation else {
             self.recentConversation = nil
             return []
         }
@@ -86,8 +88,7 @@ final class IslandVoiceTurn {
     static func requireActivity() throws {
         switch LiveActivityService.shared.startPersistentSession() {
         case .started, .resumed: break
-        case .disabled: throw ForegroundNeeded()
-        case .failed: throw ForegroundNeeded()
+        case .disabled, .failed: throw ForegroundNeeded()
         }
     }
 
@@ -432,13 +433,15 @@ final class IslandVoiceTurn {
                     history.append(Message(role: "user", content: question))
                     history.append(Message(role: "assistant", content: reply))
                     history = Array(history.suffix(12))
-                    recentConversation = (scope, history, Date().addingTimeInterval(300))
+                    recentConversation = (scope, history, Date().addingTimeInterval(300), StorageService.shared.memoryGeneration)
                 }
 
+                if recentConversation == nil { history.removeAll() }
                 let settings = StorageService.shared.loadSettings()
                 await activity.showIslandTurn(.thinking, reply)
                 try check()
                 if !settings.voiceEnabled {
+                    if factProposal != nil { break }
                     if awaitingConfirmation && !LiveActivityService.showsVoiceText {
                         await activity.showIslandTurn(.ended, "Turn on spoken replies or voice text to review. Nothing changed.",
                                                       clearCard: true, isStatus: true)
@@ -482,7 +485,7 @@ final class IslandVoiceTurn {
                     if !LiveActivityService.showsVoiceText { break }
                 }
                 if brain != nil || mail?.0?.draft?.complete == true { break }
-                if settings.continuousConversation == false && !awaitingConfirmation && mail?.0?.draft?.complete != false { break }
+                if settings.continuousConversation != true && !awaitingConfirmation && mail?.0?.draft?.complete != false { break }
             }
             try check()
             if awaitingConfirmation || IslandMailSession.shared.collecting {
@@ -496,7 +499,7 @@ final class IslandVoiceTurn {
             let readBack = !lastReply.isEmpty && (muted || failed || lastReply.unicodeScalars.count > 160)
             if readBack {
                 let id = UUID()
-                privateReply = (id, scope, lastReply, Date().addingTimeInterval(300))
+                privateReply = (id, scope, lastReply, Date().addingTimeInterval(300), StorageService.shared.memoryGeneration)
                 if (failed || muted) && !LiveActivityService.showsVoiceText {
                     let status = muted ? "Voice is off. Tap Read for the reply." : "Voice unavailable. Tap Read for the reply."
                     await activity.showIslandTurn(.ended, status, isStatus: true, replyID: id)

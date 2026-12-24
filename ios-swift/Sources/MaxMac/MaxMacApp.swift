@@ -31,7 +31,7 @@ struct MaxMacApp: App {
                     Toggle("Share Mac activity time with iPhone",
                            isOn: $shareMacStatus)
                         .help("Share only the time Max was active via your linked private iCloud account while this window is open.")
-                    Button("Watch requests", systemImage: "applewatch") { showRequests = true }
+                    Button("Device requests", systemImage: "laptopcomputer.and.iphone") { showRequests = true }
                     Button("Max Brain", systemImage: "brain") { showBrain = true }
                     Button("Read a window", systemImage: "text.viewfinder") { showWindowText = true }
                     if #available(macOS 26.0, *) {

@@ -102,6 +102,8 @@ final class StorageService {
         guard accountScope == expected else { return }
         if !enabled {
             FactApproval.shared.cancel()
+            IslandVoiceTurn.shared.endSession()
+            VoiceService.shared.clearRecentCloudSpeech()
             BrainHost.clearSession(scope: expected)
             if let store = try? BrainHost.vault(expected, management: true) {
                 try? store.edit(at: Date()) {

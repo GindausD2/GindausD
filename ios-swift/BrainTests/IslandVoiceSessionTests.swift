@@ -94,4 +94,14 @@ final class IslandVoiceSessionTests: XCTestCase {
         XCTAssertEqual(interrupted, 1)
         XCTAssertEqual(releases, 1)
     }
+
+    func testResumeRequiresTheSameAccountDuringInitialRestoration() {
+        let id = UUID().uuidString
+        XCTAssertTrue(IslandRestoration.canResume(restoring: true, hadUser: false, previousScope: id, userID: id))
+        XCTAssertFalse(IslandRestoration.canResume(restoring: false, hadUser: false, previousScope: id, userID: id))
+        XCTAssertFalse(IslandRestoration.canResume(restoring: true, hadUser: true, previousScope: id, userID: id))
+        XCTAssertFalse(IslandRestoration.canResume(restoring: true, hadUser: false, previousScope: id, userID: nil))
+        XCTAssertFalse(IslandRestoration.canResume(restoring: true, hadUser: false, previousScope: id, userID: UUID().uuidString))
+        XCTAssertFalse(IslandRestoration.canResume(restoring: true, hadUser: false, previousScope: "demo", userID: "demo"))
+    }
 }

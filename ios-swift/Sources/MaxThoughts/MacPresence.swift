@@ -40,6 +40,12 @@ enum MacPresence {
         }
     }
     #else
+    static func linked(scope: String) async throws -> Bool {
+        guard UUID(uuidString: scope) != nil else { return false }
+        let key = Data(SHA256.hash(data: Data(scope.lowercased().utf8))).base64EncodedString()
+        return try await link(in: database) == key
+    }
+
     static func lastSeen(scope: String) async throws -> Date? {
         let db = database
         let key = Data(SHA256.hash(data: Data(scope.lowercased().utf8))).base64EncodedString()

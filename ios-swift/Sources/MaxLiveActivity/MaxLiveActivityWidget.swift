@@ -168,10 +168,11 @@ struct IslandCompact: View {
             if leading {
                 IslandMinimal(limited: limited)
             } else if stale {
-                Image(systemName: "clock").font(.caption2)
+                Image(systemName: "clock").font(.system(size: limited ? 11 : 13))
             } else if state.camera != nil || state.thought != nil ||
                         (!state.activeVoice && (state.hasCard || state.showsNudge || state.phase == .interrupted || state.phase == .ended)) {
-                Image(systemName: state.islandSymbol).font(.system(size: limited ? 11 : 13, weight: .medium))
+                Image(systemName: state.islandSymbol).resizable().scaledToFit()
+                    .frame(maxWidth: limited ? 16 : 21, maxHeight: limited ? 13 : 16)
             } else {
                 VoiceMark(state: state, compact: true, limited: limited)
             }
@@ -246,7 +247,10 @@ private struct IslandBrand: View {
 
     var body: some View {
         Group {
-            if stale || state.camera != nil || state.thought != nil || (state.activeVoice && state.isVoiceSession != true) {
+            if state.canStopIslandVoice {
+                Button(intent: EndMaxVoiceIntent()) { mark }
+                    .buttonStyle(.plain).accessibilityLabel("Stop Max conversation")
+            } else if stale || state.camera != nil || state.thought != nil || state.activeVoice {
                 mark.accessibilityElement(children: .ignore).accessibilityLabel("Max")
             } else if let url = state.additionalReplyURL {
                 Link(destination: url) {
@@ -255,9 +259,6 @@ private struct IslandBrand: View {
                         Text("Read").lineLimit(1).font(.caption.weight(.semibold)).foregroundStyle(glacier)
                     }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.accessibilityLabel("Read Max’s reply")
-            } else if state.isVoiceSession == true {
-                Button(intent: EndMaxVoiceIntent()) { mark }
-                    .buttonStyle(.plain).accessibilityLabel("Stop Max conversation")
             } else {
                 Button(intent: ActivateMaxIntent()) { mark }
                     .buttonStyle(.plain).accessibilityLabel("Talk to Max")
@@ -343,7 +344,7 @@ private struct IslandDetails: View {
         if stale {
             // Don't leave confirmations, stale times or actionable draft links
             // on screen when iOS suspended the app before its cleanup task ran.
-            lines("Open Max for an update", detail: nil)
+            lines("Open Max for an update", detail: state.canStopIslandVoice ? "Tap Max to stop" : nil)
         } else if let thought = state.thought {
             thoughtDetails(thought)
         } else if let camera = state.camera {
@@ -381,7 +382,7 @@ private struct IslandDetails: View {
                     .privacySensitive(state.hasSnippet)
             }
             if state.activeVoice {
-                if state.isVoiceSession == true && state.phase != .listening {
+                if state.canStopIslandVoice {
                     // The waveform doubles as a large, accessible stop target.
                     Button(intent: EndMaxVoiceIntent()) {
                         HStack(spacing: 6) {

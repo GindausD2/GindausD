@@ -77,6 +77,7 @@ struct DeviceLinkView: View {
     @ObservedObject private var island = LiveActivityService.shared
     @StateObject private var linkService = DeviceLinkService.shared
 
+    @State private var showMacRequests = false
     @State private var syncOptions = false
     @State private var removeSnapshot = false
     private let violet = Color(hex: "#7C3AED")
@@ -124,6 +125,12 @@ struct DeviceLinkView: View {
                                 Text(island.macStatus)
                                     .font(.subheadline.weight(.medium))
                                 Text("Link this Max account with Sync with iCloud in Thoughts. On the same Apple Account, open Max on your Mac and enable Share Mac activity time. Only its last check-in appears here.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Button("Mac requests", systemImage: "laptopcomputer.and.iphone") { showMacRequests = true }
+                                    .sheet(isPresented: $showMacRequests) {
+                                        NavigationStack { WatchMacRequestView() }
+                                    }
+                                Text("Request an app or prepare a Codex draft. Open Device requests on Mac to approve. Requires the linked iCloud account.")
                                     .font(.caption).foregroundStyle(.secondary)
                                 if island.macEnabled {
                                     Button("Check Mac now") { Task { await island.refreshMac() } }

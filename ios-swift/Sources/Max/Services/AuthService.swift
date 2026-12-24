@@ -29,6 +29,7 @@ final class AuthService: ObservableObject {
     static let shared = AuthService()
 
     let supabase: SupabaseClient
+    private let scopeAtLaunch: String
 
     @Published var currentUser: AuthUser? {
         didSet {
@@ -45,7 +46,12 @@ final class AuthService: ObservableObject {
                 VoiceService.shared.clearRecentCloudSpeech()
                 ReminderApprovalService.shared.cancel()
                 LifeMemoryApproval.shared.cancel()
-                LiveActivityService.shared.stopPersistentSession()
+                // Do not tear down the very activity that launched the voice
+                // intent while restoring a verified same-account session.
+                if !IslandRestoration.canResume(restoring: isRestoringSession, hadUser: oldValue != nil,
+                                                previousScope: scopeAtLaunch, userID: currentUser?.id) {
+                    LiveActivityService.shared.stopPersistentSession()
+                }
                 let widget = UserDefaults(suiteName: "group.com.gindausd.max")
                 widget?.removeObject(forKey: "max:widget_last_message")
                 widget?.removeObject(forKey: "max:widget_last_message_time")
@@ -88,6 +94,7 @@ final class AuthService: ObservableObject {
     }
 
     private init() {
+        scopeAtLaunch = StorageService.shared.accountScope
         supabase = SupabaseClient(
             supabaseURL: URL(string: kSupabaseURL)!,
             supabaseKey: kSupabaseAnonKey

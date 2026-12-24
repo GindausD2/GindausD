@@ -67,6 +67,17 @@ final class IslandSnapshotTests: XCTestCase {
         try capture("Listening-Large-Text", voice, type: .accessibility1)
         try capture("Listening-Largest-Text", voice, type: .accessibility5)
         try capture("Listening-Stale", voice, stale: true)
+        try capture("Listening-Stale-Large", voice, stale: true, type: .accessibility5)
+        var privateFact = voice
+        var proposal = Card(kind: .memory, line1: "Save personal memory, color is blue?",
+                            line2: "Say Confirm or Cancel", iconName: "bookmark")
+        proposal.awaitingConfirmation = true
+        privateFact.toolCard = proposal
+        privateFact.snippet = proposal.line1
+        let hidden = LiveActivityService.publication(privateFact, voiceText: false)
+        XCTAssertTrue(hidden.snippet.isEmpty)
+        XCTAssertEqual(hidden.toolCard?.line1, "Review this change")
+        try capture("Memory-Confirmation-Private", privateFact, publishText: false)
         voice.phase = .thinking
         voice.audioLevel = nil
         voice.snippet = ""

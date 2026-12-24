@@ -457,7 +457,9 @@ final class ClaudeService: ReplyStreaming {
         // Build messages array for API
         let store = StorageService.shared
         let memoryGeneration = store.memoryGeneration
-        let filtered = island ? messages : store.chatContext(messages)
+        // Island follow-ups must respect the same correction/deletion cutoff
+        // and project isolation as the full chat.
+        let filtered = store.chatContext(messages)
         let latestText = messages.last(where: { $0.role == "user" })?.content ?? ""
         let reviewingMemory = !island && round == 0 && ["remember that", "remember my", "remember this", "save this to memory", "update my memory"]
             .contains { MemoryIdentity.mentions($0, in: latestText) }

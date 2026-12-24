@@ -141,4 +141,18 @@ final class IslandPresentationTests: XCTestCase {
         s.toolCard?.recap = .init(open: 2, done: 1)
         XCTAssertEqual(s.islandURL(stale: false)?.host, "day")
     }
+
+    func testACompactTapCannotRestartAnActiveIslandMicrophone() {
+        for phase in [State.Phase.listening, .thinking, .speaking] {
+            var voice = State(phase: phase, snippet: "")
+            XCTAssertFalse(voice.canStopIslandVoice)
+            voice.isVoiceSession = true
+            XCTAssertTrue(voice.canStopIslandVoice)
+            XCTAssertEqual(voice.islandURL(stale: true)?.host, "island")
+            XCTAssertEqual(voice.islandURL(stale: false)?.host, "island")
+            voice.phase = .ended
+            XCTAssertFalse(voice.canStopIslandVoice)
+            XCTAssertEqual(voice.islandURL(stale: false)?.host, "listen")
+        }
+    }
 }

@@ -234,6 +234,9 @@ public struct MaxActivityAttributes: ActivityAttributes {
 
 extension MaxActivityAttributes.ContentState {
     var activeVoice: Bool { phase == .listening || phase == .thinking || phase == .speaking }
+    // Stale means the next update was delayed. It cannot authorize a new
+    // recording, but it must never remove the user's stop control.
+    var canStopIslandVoice: Bool { activeVoice && isVoiceSession == true && thought == nil && camera == nil }
     var hasSnippet: Bool { !snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var showsKeyboard: Bool { phase == .idle && thought == nil && camera == nil && toolCard == nil }
     var hasCard: Bool { thought != nil || camera != nil || toolCard != nil || emailAlert != nil }
@@ -304,7 +307,7 @@ extension MaxActivityAttributes.ContentState {
         if let id = replyID { return URL(string: "maxapp://island-reply/\(id.uuidString)") }
         if !activeVoice && toolCard == nil && emailAlert != nil { return URL(string: "maxapp://inbox") }
         if showsNudge { return URL(string: "maxapp://commitments") }
-        if toolCard != nil { return URL(string: "maxapp://island") }
+        if toolCard != nil || canStopIslandVoice { return URL(string: "maxapp://island") }
         return URL(string: "maxapp://listen?source=island")
     }
 
