@@ -55,6 +55,23 @@ jobs:
         run: |
           command -v psql || (sudo apt-get update -qq && sudo apt-get install -y postgresql-client)
           node backend/scripts/test-quota.mjs
+  brain-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ios-swift
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test procedural learning and Connected Memory in release mode
+        run: |
+          swift --version
+          swift test -c release
+      - name: Exercise recall and corrections across fresh processes
+        run: |
+          python3 BrainEvaluation/compare.py --trials 20 > "$RUNNER_TEMP/max-study.json"
+          cat "$RUNNER_TEMP/max-study.json"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert len(r["max_core"]) == 5 and set(r["max_core"].values()) == {20}' "$RUNNER_TEMP/max-study.json"
   ios-build:
     runs-on: xcode-27
     timeout-minutes: 40

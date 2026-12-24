@@ -307,6 +307,7 @@ final class AuthService: ObservableObject {
                 return details?["error"] ?? "Account deletion is temporarily unavailable."
             }
 
+            BrainDeviceSync.deletedAccount(session.user.id)
             BrainHost.erase(scope: accountID)
             try? ThoughtStore.shared.removeLocal(scope: accountID.lowercased())
             try? CommitmentStore.shared.erase(scope: accountID)

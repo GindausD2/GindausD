@@ -51,7 +51,11 @@ struct MaxApp: App {
                         do { try await Task.sleep(for: .seconds(90)) } catch { return }
                     }
                 }
+                .task(id: scenePhase) {
+                    if scenePhase == .active { await BrainDeviceSync.retryRemovals() }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
+                    Task { await BrainDeviceSync.retryRemovals() }
                     LiveActivityService.shared.clearMac()
                 }
                 // Handle widget deep link: maxapp://listen

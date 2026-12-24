@@ -296,28 +296,37 @@ struct BrainView: View {
                 let store = try BrainHost.vault(scope)
                 let snapshot = try store.read(at: Date())
                 if let code {
-                    guard code == snapshot.channel else { throw BrainError.revoked }
+                    guard code == snapshot.channel, let account = snapshot.channelAccount else { throw BrainError.revoked }
                     if receive {
+                        guard try await BrainDeviceSync.accountToken() == account else { throw BrainError.revoked }
                         let packet = try await BrainCloud.fetch(code)
                         let latest = try BrainHost.vault(scope).read(at: Date())
                         edit(try packet.proposed(for: latest, now: Date()))
                         notice = "Review the proposed steps before saving."
                     } else {
-                        try await BrainCloud.revoke(code)
-                        try store.edit(at: Date()) { if $0.channel == code { $0.channel = nil } }
+                        BrainDeviceSync.queueRevoke(code, account: account)
+                        try store.edit(at: Date()) {
+                            if $0.channel == code { $0.channel = nil; $0.channelAccount = nil }
+                        }
                         showingCode = false
+                        notice = "Revocation requested. Remote access may last until iCloud reconnects or the code expires."
                     }
                 } else {
                     guard snapshot.channel == nil else { throw BrainError.conflict }
                     var candidate = snapshot
                     let code = UUID()
                     candidate.channel = code
-                    try await BrainCloud.publish(SkillExchange(book: candidate, now: Date()))
+                    let account = try await BrainDeviceSync.accountToken()
+                    guard try BrainHost.vault(scope).read(at: Date()).revision == snapshot.revision else {
+                        throw BrainError.conflict
+                    }
                     do {
+                        try await BrainCloud.publish(SkillExchange(book: candidate, now: Date()))
+                        guard try await BrainDeviceSync.accountToken() == account else { throw BrainError.revoked }
                         try BrainHost.vault(scope).edit(at: Date(), expected: snapshot.revision) {
-                            $0.channel = code; $0.dirty = false
+                            $0.channel = code; $0.channelAccount = account; $0.dirty = false
                         }
-                    } catch { try? await BrainCloud.revoke(code); throw error }
+                    } catch { BrainDeviceSync.queueRevoke(code, account: account); throw error }
                     showingCode = true
                 }
                 load()

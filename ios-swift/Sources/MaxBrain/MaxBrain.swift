@@ -11,6 +11,7 @@ struct BrainBook: Codable, Equatable {
     var patterns: [String: Int] = [:]
     var dismissed: Set<String> = []
     var channel: UUID?
+    var channelAccount: String?
     var dirty = false
 
     func find(_ name: String, now: Date) -> BrainSkill? {

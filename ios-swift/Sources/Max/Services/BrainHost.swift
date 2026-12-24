@@ -141,12 +141,12 @@ enum BrainHost {
     static func refresh(scope: String) async {
         guard let store = try? vault(scope), let book = try? store.read(at: Date()) else { return }
         if book.dirty, let code = book.channel {
-            do {
-                try await BrainCloud.revoke(code)
-                try vault(scope).edit(at: Date()) {
-                    if $0.channel == code { $0.channel = nil; $0.dirty = false }
+            if let account = book.channelAccount {
+                BrainDeviceSync.queueRevoke(code, account: account)
+                try? store.edit(at: Date()) {
+                    if $0.channel == code { $0.channel = nil; $0.channelAccount = nil; $0.dirty = false }
                 }
-            } catch { /* A future refresh retries revocation independently of scheduled runs. */ }
+            }
         }
         guard book.proactive else { return }
         for item in book.skills {
@@ -168,6 +168,7 @@ enum BrainHost {
         let store = StorageService.shared
         var book = try vault(scope, management: true).read(at: Date())
         book.channel = nil
+        book.channelAccount = nil
         struct Export: Encodable {
             let skills: BrainBook
             let facts: [UserMemory]
@@ -192,9 +193,9 @@ enum BrainHost {
         let store = BrainProtection.vault(owner)
         if let book = try? store.read(at: Date()) {
             for skill in book.skills { clearNotification(skill.id) }
-            if let code = book.channel {
-                Task { try? await BrainCloud.revoke(code) }
-                try? store.edit(at: Date()) { $0.channel = nil }
+            if let code = book.channel, let account = book.channelAccount {
+                BrainDeviceSync.queueRevoke(code, account: account)
+                try? store.edit(at: Date()) { $0.channel = nil; $0.channelAccount = nil }
             }
         }
     }

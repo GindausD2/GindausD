@@ -245,4 +245,32 @@ final class BrainTests: XCTestCase {
         XCTAssertEqual(BrainSyncDecision.decide(local: first, remote: second, base: first, empty: false), .receive)
         XCTAssertEqual(BrainSyncDecision.decide(local: second, remote: first, base: first, empty: false), .upload)
     }
+
+    func testRevocationSurvivesRestartAndAccountChange() throws {
+        let suite = "MaxBrainTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = String(repeating: "a", count: 64)
+        let second = String(repeating: "b", count: 64)
+        let skill = BrainRemoval(account: first, record: "max-skill-" + second)
+        let pad = BrainRemoval(account: second, record: "max-pad-v2-" + first)
+        let journal = BrainRemovalJournal(defaults: defaults)
+        journal.enqueue(skill)
+        journal.enqueue(skill)
+        journal.enqueue(pad)
+        journal.enqueue(.init(account: first, record: "max-skill-" + UUID().uuidString))
+        journal.enqueue(.init(account: first, record: "document-" + first))
+        let later = BrainRemovalJournal(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        XCTAssertEqual(later.pending, [skill, pad])
+        XCTAssertEqual(later.entries(account: second), [pad])
+        later.confirm(skill, account: second)
+        XCTAssertTrue(later.pending.contains(skill))
+        let whileProcessing = BrainRemoval(account: first, record: "max-skill-" + first)
+        journal.enqueue(whileProcessing)
+        later.confirm(skill, account: first)
+        XCTAssertEqual(journal.pending, [pad, whileProcessing])
+        journal.confirm(whileProcessing, account: first)
+        journal.confirm(pad, account: second)
+        XCTAssertTrue(journal.pending.isEmpty)
+    }
 }
