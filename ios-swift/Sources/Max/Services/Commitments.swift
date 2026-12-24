@@ -8,6 +8,7 @@ struct Commitment: Codable, Identifiable, Equatable {
     var task: String
     var dueDay: Date?
     var resolution: Resolution = .open
+    var completedAt: Date?
     var reminderDate: Date?
     var schedulingFailed = false
 
@@ -155,6 +156,7 @@ final class CommitmentStore {
         guard resolution != .open, entry.resolution == .open, !inFlight.contains(entry.id),
               let index = values.firstIndex(of: entry) else { throw Failure.changed }
         values[index].resolution = resolution
+        values[index].completedAt = resolution == .completed ? .now : nil
         values[index].reminderDate = nil
         values[index].schedulingFailed = false
         try write(values, scope: scope)
@@ -247,6 +249,9 @@ final class CommitmentStore {
     private func write(_ values: [Commitment], scope: String) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONEncoder().encode(values).write(to: file(scope), options: [.atomic, .completeFileProtection])
+        if self === CommitmentStore.shared, currentScope() == StorageService.shared.accountScope {
+            LiveActivityService.shared.refreshFollowUps()
+        }
     }
 
     private static func scheduleNotification(_ entry: Commitment, date: Date) async throws {

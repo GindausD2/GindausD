@@ -16,7 +16,7 @@ struct ActivateMaxIntent: AudioRecordingIntent, LiveActivityIntent {
         throw NSError(domain: "Max.Island", code: 1, userInfo: [NSLocalizedDescriptionKey: "Open Max once, then try again."])
         #else
         do {
-            try await IslandVoiceTurn.shared.activate()
+            try await IslandVoiceTurn.shared.activate(direct: true)
         } catch let error as IslandVoiceTurn.ForegroundNeeded {
             guard #available(iOS 26.0, *) else { throw error }
             try await continueInForeground("Open Max to finish setting up voice?", alwaysConfirm: true)

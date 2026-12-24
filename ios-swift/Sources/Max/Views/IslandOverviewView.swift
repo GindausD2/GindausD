@@ -6,6 +6,7 @@ import UIKit
 /// Shortcuts setup and a clearly labelled preview of Max's Live Activity controls.
 struct IslandOverviewView: View {
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var island = LiveActivityService.shared
     @State private var showVoiceText = LiveActivityService.showsVoiceText
     @State private var activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     @Environment(\.scenePhase) private var scenePhase
@@ -28,22 +29,29 @@ struct IslandOverviewView: View {
                                 MaxLogoView(width: 30)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("Max").font(.subheadline.weight(.semibold))
-                                    Text("Activate Max").font(.caption).foregroundStyle(.white.opacity(0.7))
+                                    Text("Tap to speak").font(.caption).foregroundStyle(.white.opacity(0.7))
                                 }
                                 Spacer()
-                                Image(systemName: "waveform").foregroundStyle(Color(hex: "#BCE8F5"))
+                                Text("Ready").font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "#BCE8F5"))
                             }
                             .padding(18).foregroundStyle(.white)
                             .background(Color(hex: "#182126"), in: Capsule())
                             Text("Preview").font(.caption).foregroundStyle(.secondary)
                         }
+                        VStack(alignment: .leading, spacing: 10) {
+                            Toggle("Show MacBook connection", isOn: Binding(get: { island.macEnabled },
+                                set: { island.setMacEnabled($0) }))
+                            Text(island.macStatus).font(.subheadline.weight(.medium))
+                            Text("Use Sync with iCloud in Thoughts to link this Max account. On your Mac, open Max and turn on Share Mac activity time with iPhone. The connection label expires three minutes after the last check-in.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.padding(18).glassCard(cornerRadius: 28)
                         shortcutSetup
                         VStack(spacing: 0) {
-                            islandRow("Ask Max", icon: "mic", detail: "Hold the Island, tap the Max logo, and speak. Tap Stop or say ‘end conversation’ when you’re done.")
+                            islandRow("Ask Max", icon: "mic", detail: "Hold the Island, tap Max, then speak. Max replies when you finish. Tap the logo again to stop listening.")
                             Toggle("Show voice text on Live Activities", isOn: $showVoiceText)
                                 .padding(18)
                                 .onChange(of: showVoiceText) { _, value in LiveActivityService.showsVoiceText = value }
-                            Text("Shows what Max hears and says on the Island and Lock Screen. Island conversation history clears when the session ends.")
+                            Text("Shows spoken text, replies and recap titles on the Island and Lock Screen. Email drafts show only field completion. Island conversation history clears when the session ends.")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding([.horizontal, .bottom], 18)
@@ -54,7 +62,7 @@ struct IslandOverviewView: View {
                             Button("iPhone settings") {
                                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                             }.buttonStyle(GlassPillButtonStyle())
-                            Text("A Live Activity is temporary; iOS controls when it ends. Run the shortcut again to start a new session. iPhones without Dynamic Island can use the Lock Screen. If Live Activities are off, open Max and tap Talk. A single tap on the compact Island opens Max.")
+                            Text("A Live Activity is temporary; iOS controls when it ends. Run the shortcut again to start a new session. iPhones without Dynamic Island can use the Lock Screen. If Live Activities are off, open Max and tap Talk. A tap on the compact Island opens Max for voice.")
                                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                     }.padding(.horizontal, 22).padding(.vertical, 24)

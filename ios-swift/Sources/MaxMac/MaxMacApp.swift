@@ -1,10 +1,13 @@
 import SwiftUI
+import CloudKit
+import Combine
 
 @main
 @MainActor
 struct MaxMacApp: App {
     @StateObject private var guidance = MacLiveGuidance()
     @StateObject private var thoughts = ThoughtStore()
+    @AppStorage("max.shareMacPresence") private var shareMacStatus = false
     @State private var showMeeting = false
     @State private var showWindowText = false
 
@@ -15,7 +18,17 @@ struct MaxMacApp: App {
                 .frame(minWidth: 340, minHeight: 410)
                 .onOpenURL { MacRecordingActivity.handle($0) }
                 .task { await MacRecordingActivity.dismissOrphanedActivities() }
+                .task(id: shareMacStatus) {
+                    guard shareMacStatus else { return }
+                    await MacPresence.reportWhileEnabled()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
+                    shareMacStatus = false
+                }
                 .toolbar {
+                    Toggle("Share Mac activity time with iPhone",
+                           isOn: $shareMacStatus)
+                        .help("Share only the time Max was active via your linked private iCloud account while this window is open.")
                     Button("Read a window", systemImage: "text.viewfinder") { showWindowText = true }
                     if #available(macOS 26.0, *) {
                         Button("Meeting Notes", systemImage: "waveform") { showMeeting = true }

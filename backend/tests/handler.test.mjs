@@ -5,9 +5,9 @@ import { textStream, frame, chunk } from './openai-fixtures.mjs';
 const env = { OPENAI_API_KEY: 'server-secret', SUPABASE_URL: 'https://auth.example', SUPABASE_ANON_KEY: 'public-key' };
 const payload = { messages: [{ role: 'user', content: 'Remember my idea' }] };
 const request = (body = payload, token = 'valid-session', consent = '1') => new Request('https://max.example/v1/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(consent ? { 'X-Max-OpenAI-Consent': consent } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body) });
-function fixture({ authStatus = 200, quota = true, quotaStatus = 200, providerStatus = 200, user = { id: 'verified-user', is_anonymous: false }, now = Date.now } = {}) {
+function fixture({ model, authStatus = 200, quota = true, quotaStatus = 200, providerStatus = 200, user = { id: 'verified-user', is_anonymous: false }, now = Date.now } = {}) {
   const calls = [];
-  const handler = createHandler({ env, verifyPaid: async () => ({ active: true }), now, fetchImpl: async (url, options) => {
+  const handler = createHandler({ env: { ...env, OPENAI_MODEL: model }, verifyPaid: async () => ({ active: true }), now, fetchImpl: async (url, options) => {
     calls.push({ url, options });
     if (url.endsWith('/user')) return Response.json(user, { status: authStatus });
     if (url.includes('/rpc/')) return Response.json(quota, { status: quotaStatus });
@@ -49,7 +49,23 @@ test('expired session is rejected before quota or generation', async () => { con
 test('booking tools are rejected before generation', async () => { const f = fixture(); assert.equal((await f.handler(request({ ...payload, tools: [{ name: 'book_uber', description: 'Book ride', input_schema: { type: 'object' } }] }))).status, 400); assert.equal(f.calls.length, 0); });
 test('quota must be installed and available', async () => { const f = fixture({ quotaStatus: 404 }); assert.equal((await f.handler(request())).status, 503); assert.equal(f.calls.length, 2); });
 test('database quota stops exhausted accounts', async () => { const f = fixture({ quota: false }); assert.equal((await f.handler(request())).status, 429); assert.equal(f.calls.length, 2); });
-test('verified streaming preserves Unicode and keeps key on server', async () => { const f = fixture(); const r = await f.handler(request({ ...payload, model: 'expensive-client-model', max_tokens: 99999 })); assert.equal(r.status, 200); assert.match(await r.text(), /Hello ❄️/); const last = f.calls.at(-1); assert.equal(last.options.headers.Authorization, 'Bearer server-secret'); assert.equal(JSON.parse(last.options.body).max_completion_tokens, 2048); assert.equal(JSON.parse(last.options.body).model, 'gpt-5.4-mini'); assert.equal(f.calls[1].options.headers.Authorization, 'Bearer valid-session'); assert.equal(f.calls[1].options.body, '{}'); });
+test('verified streaming preserves Unicode and keeps key on server', async () => { const f = fixture(); const r = await f.handler(request({ ...payload, model: 'expensive-client-model', max_tokens: 99999 })); assert.equal(r.status, 200); assert.match(await r.text(), /Hello ❄️/); const last = f.calls.at(-1); assert.equal(last.options.headers.Authorization, 'Bearer server-secret'); assert.equal(JSON.parse(last.options.body).max_completion_tokens, 2048); assert.equal(JSON.parse(last.options.body).model, 'gpt-6-luna'); assert.equal(f.calls[1].options.headers.Authorization, 'Bearer valid-session'); assert.equal(f.calls[1].options.body, '{}'); });
+test('fast chat is server-selected and stays compatible with model overrides', async () => {
+  for (const [model, expected, effort] of [
+    [undefined, 'gpt-6-luna', 'none'], ['  ', 'gpt-6-luna', 'none'],
+    [' gpt-6-sol ', 'gpt-6-sol', 'none'], ['gpt-5.4-mini', 'gpt-5.4-mini', undefined],
+  ]) {
+    const f = fixture({ model });
+    const response = await f.handler(request({ ...payload, model: 'other', reasoning_effort: 'high', store: true }));
+    assert.equal(response.status, 200);
+    await response.text();
+    const sent = JSON.parse(f.calls.at(-1).options.body);
+    assert.equal(sent.model, expected);
+    assert.equal(sent.reasoning_effort, effort);
+    assert.equal(sent.stream, true);
+    assert.equal(sent.store, false);
+  }
+});
 test('provider errors never disclose credentials', async () => { const f = fixture({ providerStatus: 500 }); const r = await f.handler(request()); assert.equal(r.status, 502); assert.doesNotMatch(await r.text(), /server-secret/); });
 test('oversized payloads are rejected before auth', async () => { const f = fixture(); assert.equal((await f.handler(request({ messages: [{ role: 'user', content: 'x'.repeat(270000) }] }))).status, 413); assert.equal(f.calls.length, 0); });
 test('null, arrays, and primitive JSON cannot crash the handler', async () => {
@@ -88,6 +104,7 @@ test('full native tool feedback round trip retains IDs, schema and per-request q
     assert.equal(url, 'https://api.openai.com/v1/chat/completions');
     const body = JSON.parse(options.body);
     assert.equal(body.store, false); assert.equal(body.parallel_tool_calls, false);
+    assert.equal(body.model, 'gpt-6-luna'); assert.equal(body.reasoning_effort, 'none'); assert.equal(body.stream, true);
     assert.deepEqual(body.tools[0].function.parameters, { type: 'object', properties: {} });
     generations++;
     if (generations === 1) return new Response(frame(chunk({ tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'get_datetime', arguments: '{}' } }] })) + frame(chunk({}, 'tool_calls')) + frame('[DONE]'));

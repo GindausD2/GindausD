@@ -96,10 +96,23 @@ export function createHandler({ env = process.env, fetchImpl = fetch, log = cons
       const allowed = await quota.json();
       if (allowed === false) return json(429, 'You’ve reached your conversation limit. Please try again later.');
       if (allowed !== true) return json(503, 'Max is temporarily unavailable.');
+      // Both iPhone chat and Island turns use this route. Keep model policy server-side.
+      const model = env.OPENAI_MODEL?.trim() || 'gpt-6-luna';
+      // GPT-6 Luna and Sol require 'none' for tools on Chat Completions.
+      const useFastChat = /^gpt-6-(luna|sol)(-|$)/.test(model);
       const upstream = await fetchImpl('https://api.openai.com/v1/chat/completions', {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.OPENAI_API_KEY },
-        body: JSON.stringify({ model: env.OPENAI_MODEL || 'gpt-5.4-mini', max_completion_tokens: 2048, stream: true, store: false, messages, ...(tools.length ? { parallel_tool_calls: false, tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema, strict: false } })) } : {}) }),
+        body: JSON.stringify({
+          model, max_completion_tokens: 2048, stream: true, store: false, messages,
+          ...(useFastChat ? { reasoning_effort: 'none' } : {}),
+          ...(tools.length ? {
+            parallel_tool_calls: false,
+            tools: tools.map(t => ({ type: 'function', function: {
+              name: t.name, description: t.description, parameters: t.input_schema, strict: false,
+            } })),
+          } : {}),
+        }),
       });
       if (!upstream.ok || !upstream.body) {
         const code = await providerResponseCode(upstream);

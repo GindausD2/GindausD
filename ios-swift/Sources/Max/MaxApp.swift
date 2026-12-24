@@ -1,4 +1,6 @@
 import BackgroundTasks
+import CloudKit
+import Combine
 import SwiftUI
 import UserNotifications
 
@@ -39,14 +41,32 @@ struct MaxApp: App {
                 .environmentObject(authService)
                 .background(WindowAppearance(style: interfaceStyle)
                     .allowsHitTesting(false).accessibilityHidden(true))
+                .task(id: scenePhase == .active ? authService.currentUser?.id : nil) {
+                    guard scenePhase == .active, let user = authService.currentUser, !authService.isDemoExpired else { return }
+                    let service = LiveActivityService.shared
+                    while !Task.isCancelled, authService.currentUser?.id == user.id {
+                        service.refreshFollowUps()
+                        await service.refreshMac()
+                        do { try await Task.sleep(for: .seconds(90)) } catch { return }
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
+                    LiveActivityService.shared.clearMac()
+                }
                 // Handle widget deep link: maxapp://listen
                 .onOpenURL { url in
                     guard url.scheme == "maxapp" else { return }
                     switch url.host {
                     case "listen":
-                        MaxShortcutRequest.enqueue(.voice)
+                        MaxShortcutRequest.enqueue(url.query == "source=island" ? .islandTalk : .voice)
+                    case "island-reply":
+                        if let id = UUID(uuidString: url.lastPathComponent) { MaxShortcutRequest.enqueue(.reply(id)) }
                     case "type":
                         MaxShortcutRequest.enqueue(.type)
+                    case "email-review":
+                        if let id = UUID(uuidString: url.lastPathComponent) { MaxShortcutRequest.enqueue(.email(id)) }
+                    case "day": MaxShortcutRequest.enqueue(.day)
+                    case "commitments": MaxShortcutRequest.enqueue(.commitments)
                     case "call":
                         if let id = UUID(uuidString: url.lastPathComponent) { MaxShortcutRequest.enqueue(.call(id)) }
                     case "reminders":
@@ -82,7 +102,7 @@ struct MaxApp: App {
                         scheduleBackgroundRefresh()
                     }
                     // When app becomes active, ensure the session is alive + refresh emails
-                    if phase == .active { IslandVoiceTurn.shared.cancel() }
+                    if phase == .active { IslandVoiceTurn.shared.appDidBecomeActive() }
                     if phase == .active && authService.currentUser != nil {
                         authService.expireDemoIfNeeded()
                         Task { await StoreKitService.shared.refreshEntitlements() }

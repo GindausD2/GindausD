@@ -44,6 +44,11 @@ struct HomeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var islandNotice: String?
+    @State private var directVoice = false
+    @State private var privateReply: String?
+    @State private var islandMail: IslandMail?
+    @State private var islandDay = false
+    @State private var islandPromises = false
     @State private var islandCallError: String?
     @State private var showHistory: Bool = false
     @State private var showCamera = false
@@ -82,6 +87,19 @@ struct HomeView: View {
                         .background(CompanionCanvas())
                 }
             }
+            .safeAreaInset(edge: .top) {
+                if directVoice {
+                    HStack {
+                        MaxLogoView(width: 26)
+                        Text(playback.isRecording ? "Listening…" : (playback.isSpeaking && !playback.isPreparingSpeech ? "Speaking…" : "Thinking…"))
+                        Spacer()
+                        Button("Stop") { IslandVoiceTurn.shared.endSession() }.frame(minHeight: 44)
+                    }.padding(.horizontal).background(.thinMaterial)
+                }
+            }
+            .alert("Max’s reply", isPresented: Binding(get: { privateReply != nil }, set: { if !$0 { privateReply = nil } })) {
+                Button("Done", role: .cancel) { privateReply = nil }
+            } message: { Text(privateReply ?? "") }
             .onChange(of: wide, initial: true) { _, wide in
                 showThoughtsDock = wide
                 if wide { showThoughts = false }
@@ -260,6 +278,10 @@ struct HomeView: View {
                 selectedPhone = nil
                 showContactPicker = false
                 viewModel.phoneCallTarget = nil
+                privateReply = nil
+                islandMail = nil
+                islandDay = false
+                islandPromises = false
                 islandCallError = nil
                 viewModel.endConversation()
                 viewModel.loadMessages()
@@ -348,6 +370,18 @@ struct HomeView: View {
                 FactReviewView(proposal: proposal) { factApproval.finish(id: proposal.id, value: $0) }
                     .onDisappear { factApproval.finish(id: proposal.id, value: nil) }
             }
+            .sheet(item: $islandMail) { IslandMailReview(mail: $0) }
+            .sheet(isPresented: $islandDay) {
+                NavigationStack {
+                    List {
+                        TodayOverview()
+                        NavigationLink("Commitments") { CommitmentsView(scope: StorageService.shared.accountScope) }
+                    }
+                        .navigationTitle("Your day")
+                        .toolbar { Button("Done") { islandDay = false } }
+                }
+            }
+            .sheet(isPresented: $islandPromises) { CommitmentsView(scope: StorageService.shared.accountScope) }
             .sheet(isPresented: $showEmailBrief) { EmailBriefView() }
             .sheet(item: $inspectedMemory) { link in MemoryView(initialFactID: link.id) }
             .sheet(item: $inspectedLifeMemory) { link in
@@ -403,6 +437,7 @@ struct HomeView: View {
     }
 
     private func updateLiveActivitySnippet(_ text: String) {
+        guard !IslandVoiceTurn.shared.isRunning else { return }
         let state = viewModel.conversationState
         guard state == .thinking || state == .speaking else { return }
         liveActivity.update(phase: state == .thinking || playback.isPreparingSpeech ? .thinking : .speaking, snippet: text)
@@ -430,6 +465,41 @@ struct HomeView: View {
             IslandVoiceTurn.shared.cancel()
             openTextEntry()
             viewModel.continueFromIsland()
+            return
+        }
+        if case .reply(let id) = action {
+            privateReply = IslandVoiceTurn.shared.readReply(id, scope: StorageService.shared.accountScope)
+            if privateReply == nil { islandNotice = "That reply has expired." }
+            return
+        }
+        if action == .islandTalk {
+            guard !directVoice, !IslandVoiceTurn.shared.isRunning, viewModel.conversationState == .idle else { return }
+            directVoice = true
+            let scope = StorageService.shared.accountScope
+            Task { @MainActor in
+                defer { directVoice = false }
+                guard scenePhase == .active, StorageService.shared.accountScope == scope else { return }
+                do { try await IslandVoiceTurn.shared.activate(direct: true) }
+                catch is IslandVoiceTurn.ForegroundNeeded {
+                    guard scenePhase == .active, StorageService.shared.accountScope == scope else { return }
+                    viewModel.activateVoice()
+                } catch is CancellationError {} catch {
+                    if StorageService.shared.accountScope == scope { islandNotice = error.localizedDescription }
+                }
+            }
+            return
+        }
+        if action == .day || action == .commitments {
+            IslandVoiceTurn.shared.cancel()
+            islandDay = action == .day
+            islandPromises = action == .commitments
+            return
+        }
+        if case .email(let id) = action {
+            IslandVoiceTurn.shared.cancel()
+            liveActivity.clearDraft(id)
+            islandMail = IslandMailSession.shared.review(id, scope: StorageService.shared.accountScope)
+            if islandMail == nil { islandNotice = "The email draft expired. Ask Max to draft it again." }
             return
         }
         if case .call(let id) = action {
@@ -1424,7 +1494,7 @@ final class HomeViewModel: ObservableObject {
 
     func activateVoice() {
         guard conversationState == .idle, !isTranscribing, !isDictating else { return }
-        startListening()
+        startListening(autoFinish: true)
     }
 
     func sendPlacesQuery() {
@@ -1557,7 +1627,7 @@ final class HomeViewModel: ObservableObject {
         dictationError = capture.transcriptionNotice
     }
 
-    private func startListening() {
+    private func startListening(autoFinish: Bool = false) {
         guard !startingVoice, !isTranscribing else { return }
         liveTranscript = ""
         startingVoice = true
@@ -1570,7 +1640,8 @@ final class HomeViewModel: ObservableObject {
             do {
                 continuousActive = storage.loadSettings().continuousConversation ?? false
                 capture.onUtteranceEnd = { [weak self] in
-                    guard let self, self.continuousActive else { return }
+                    guard let self, self.turnID == activationID, self.conversationState == .listening,
+                          !self.isTranscribing, autoFinish || self.continuousActive else { return }
                     self.stopListening()
                 }
                 capture.onRecordingLimit = { [weak self] in self?.stopListening() }

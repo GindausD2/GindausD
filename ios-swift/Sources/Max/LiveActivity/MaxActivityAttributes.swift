@@ -19,6 +19,10 @@ public struct MaxActivityAttributes: ActivityAttributes {
         public var phase: Phase
         /// Latest transcript snippet (truncated to ~60 chars for compact display)
         public var snippet: String
+        // These optional values also decode activities created by older builds.
+        public var replyID: UUID?
+        public var macLastActive: Date?
+        public var pendingEmails: Int?
         public var audioLevel: UInt8?
         public var isVoiceSession: Bool?
         public var thought: ThoughtCaptureState?
@@ -141,7 +145,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
                 case .listening: return "mic.fill"
                 case .thinking:  return "brain"
                 case .speaking:  return "speaker.wave.2.fill"
-                case .interrupted: return "pause.circle"
+                case .interrupted: return "exclamationmark.circle"
                 case .ended: return "waveform"
                 }
             }
@@ -152,7 +156,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
         /// A compact card displayed in the Dynamic Island after a tool action completes.
         public struct ToolCard: Codable, Hashable {
             public enum Kind: String, Codable, Hashable {
-                case uber, flight, email, call, calendar, directions, news, reminder, weather, thought, alarm
+                case uber, flight, email, call, calendar, directions, news, reminder, weather, thought, alarm, recap, mac
             }
             /// Card type — drives the icon tint and compact trailing icon
             public var kind: Kind
@@ -164,6 +168,23 @@ public struct MaxActivityAttributes: ActivityAttributes {
             public var iconName: String
             public enum ReminderStage: String, Codable, Hashable { case setting, set }
             public var reminderStage: ReminderStage?
+            public struct DraftProgress: Codable, Hashable {
+                public let id: UUID
+                public let recipient: Bool
+                public let subject: Bool
+                public let body: Bool
+                public var complete: Bool { recipient && subject && body }
+            }
+
+            public struct Recap: Codable, Hashable {
+                public let open: Int
+                public let done: Int
+                public var openTitle: String?
+                public var doneTitle: String?
+            }
+
+            public var draft: DraftProgress?
+            public var recap: Recap?
             public var navigationPreview: UUID? = nil
             public var navigationURL: URL? = nil
             public var callRequestID: UUID? = nil
@@ -200,5 +221,67 @@ public struct MaxActivityAttributes: ActivityAttributes {
 
     public init(sessionLabel: String = "Max AI") {
         self.sessionLabel = sessionLabel
+    }
+}
+
+extension MaxActivityAttributes.ContentState {
+    var activeVoice: Bool { phase == .listening || phase == .thinking || phase == .speaking }
+    var hasSnippet: Bool { !snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var showsKeyboard: Bool { phase == .idle && thought == nil && camera == nil && toolCard == nil }
+    var hasCard: Bool { thought != nil || camera != nil || toolCard != nil || emailAlert != nil }
+
+    var isStandby: Bool { phase == .idle && !hasCard && !hasSnippet }
+    var showsNudge: Bool { isStandby && (pendingEmails ?? 0) > 0 }
+
+    static let macLifetime: TimeInterval = 180
+    static func recentMac(_ date: Date?, at now: Date) -> Bool {
+        guard let date else { return false }
+        return (0..<macLifetime).contains(now.timeIntervalSince(date))
+    }
+
+    var islandLabel: String {
+        if let thought { return thought.startedAt == nil ? "Review thought" : "Recording thought" }
+        if let camera { return camera.stage.label }
+        if activeVoice { return phase.label }
+        if let card = toolCard {
+            if card.draft != nil { return "Email draft" }
+            if card.recap != nil { return "Your day" }
+            if let heading = card.taskHeading { return heading }
+            if card.kind == .mac { return "Mac status" }
+            if card.kind == .directions { return "Directions" }
+        }
+        if showsNudge { return "Email follow-up" }
+        return statusLabel
+    }
+
+    var islandSymbol: String {
+        if let thought { return thought.startedAt == nil ? "doc.text" : "record.circle" }
+        if let camera { return camera.stage.symbol }
+        if activeVoice { return phase == .thinking ? "ellipsis" : phase.symbolName }
+        if toolCard?.kind == .mac { return "link" }
+        if toolCard != nil || emailAlert != nil { return statusSymbol }
+        if showsNudge { return "envelope.badge" }
+        if phase == .ended { return "stop.circle" }
+        return phase == .idle ? "mic" : phase.symbolName
+    }
+
+    // Keep private inbox fields and raw drafts out of the cross-process payload.
+    func displayState() -> Self {
+        var copy = self
+        if let mail = emailAlert {
+            copy.emailAlert = .init(count: mail.count, latestFrom: "", latestSubject: "")
+        }
+        if var card = toolCard {
+            card.line1 = String(card.line1.unicodeScalars.prefix(125))
+            card.line2 = String(card.line2.unicodeScalars.prefix(150))
+            copy.toolCard = card
+        }
+        func fits(_ state: Self) -> Bool {
+            ((try? JSONEncoder().encode(state).count) ?? Int.max) < 3800
+        }
+        if !fits(copy) { copy.snippet = "" }
+        if !fits(copy) { copy.toolCard?.line2 = "" }
+        if !fits(copy) { copy.toolCard = nil }
+        return copy
     }
 }

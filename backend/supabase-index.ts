@@ -19,7 +19,7 @@ const env = {
   APPLE_APP_ID: Deno.env.get('APPLE_APP_ID') ?? '',
   APPLE_ROOT_CERTIFICATES_BASE64: Deno.env.get('APPLE_ROOT_CERTIFICATES_BASE64') ?? '',
   MAX_VISUAL_MODEL: Deno.env.get('MAX_VISUAL_MODEL') ?? '',
-  OPENAI_MODEL: Deno.env.get('OPENAI_MODEL') ?? 'gpt-5.4-mini',
+  OPENAI_MODEL: Deno.env.get('OPENAI_MODEL') ?? '',
   MAX_APPLE_SIGN_IN_CLIENT_ID: Deno.env.get('MAX_APPLE_SIGN_IN_CLIENT_ID') ?? '',
   MAX_APPLE_SIGN_IN_CLIENT_SECRET: Deno.env.get('MAX_APPLE_SIGN_IN_CLIENT_SECRET') ?? '',
   SUPABASE_SERVICE_ROLE_KEY: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',

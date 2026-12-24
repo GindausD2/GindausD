@@ -102,6 +102,7 @@ extension DeviceLinkService: WCSessionDelegate {
 
 struct DeviceLinkView: View {
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var island = LiveActivityService.shared
     @StateObject private var linkService = DeviceLinkService.shared
 
     private let violet = Color(hex: "#7C3AED")
@@ -141,14 +142,19 @@ struct DeviceLinkView: View {
 
                         // Device rows
                         VStack(spacing: 12) {
-                            deviceRow(
-                                icon: "laptopcomputer",
-                                iconColor: Color(hex: "#3B82F6"),
-                                name: "MacBook",
-                                description: "Access Max from macOS via iCloud sync",
-                                status: linkService.iCloudEnabled ? .connected : .available,
-                                action: { linkService.enableiCloudSync() }
-                            )
+                            VStack(alignment: .leading, spacing: 10) {
+                                Toggle("Show Mac status on Dynamic Island", isOn: Binding(
+                                    get: { island.macEnabled },
+                                    set: { island.setMacEnabled($0) }
+                                ))
+                                Text(island.macStatus)
+                                    .font(.subheadline.weight(.medium))
+                                Text("Link this Max account with Sync with iCloud in Thoughts. On the same Apple Account, open Max on your Mac and enable Share Mac activity time. Only its last check-in appears here.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if island.macEnabled {
+                                    Button("Check Mac now") { Task { await island.refreshMac() } }
+                                }
+                            }.padding(16).glassCard(cornerRadius: 20)
                             deviceRow(
                                 icon: "ipad",
                                 iconColor: Color(hex: "#10B981"),

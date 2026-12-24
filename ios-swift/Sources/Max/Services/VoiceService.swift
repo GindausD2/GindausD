@@ -92,6 +92,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
     private var recognitionTask: SFSpeechRecognitionTask?
     private var inputTapInstalled = false
     private var silenceTask: Task<Void, Never>?
+    private var lastSound: ContinuousClock.Instant?
     private var recognitionID = UUID()
     private var finalizingThought: UUID?
     private var recognitionFinish = SpeechRecognitionFinish()
@@ -174,6 +175,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
         }
         guard island || UIApplication.shared.applicationState != .background else { throw VoiceError.unavailable }
         transcript = ""
+        lastSound = nil
         recognitionFinish = SpeechRecognitionFinish()
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker])
@@ -200,8 +202,17 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
                         self.silenceTask?.cancel()
                         if !island, self.isRecording, self.onUtteranceEnd != nil, !self.transcript.isEmpty {
                             self.silenceTask = Task { @MainActor [weak self] in
-                                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                                if self?.isRecording == true { self?.onUtteranceEnd?() }
+                                let start = ContinuousClock().now
+                                do { try await Task.sleep(for: SpeechQuietWindow.early) } catch { return }
+                                guard let self, self.recognitionID == thisRecognition, self.isRecording else { return }
+                                let now = ContinuousClock().now
+                                if !SpeechQuietWindow.ready(stable: start.duration(to: now),
+                                    sinceSound: self.lastSound?.duration(to: now), level: self.inputLevel) {
+                                    do { try await ContinuousClock().sleep(until: start.advanced(by: .seconds(2))) }
+                                    catch { return }
+                                }
+                                guard self.recognitionID == thisRecognition, self.isRecording, !Task.isCancelled else { return }
+                                self.onUtteranceEnd?()
                             }
                         }
                     }
@@ -229,6 +240,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
                 Task { @MainActor [weak self] in
                     guard let self, self.recognitionID == thisRecognition, self.isRecording else { return }
                     self.inputLevel = self.inputLevel * 0.55 + level * 0.45
+                    if self.inputLevel >= SpeechQuietWindow.speech { self.lastSound = ContinuousClock().now }
                 }
             }
             if capturedAudio?.append(buffer) == true {
@@ -614,6 +626,7 @@ extension VoiceService: AVAudioPlayerDelegate {
         Task { @MainActor in
             guard self.audioPlayer === player else { return }
             self.stopSpeaking()
+            if !flag { self.playbackNotice = "Playback stopped. You can still read the reply." }
         }
     }
     nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
@@ -621,6 +634,7 @@ extension VoiceService: AVAudioPlayerDelegate {
             guard self.audioPlayer === player else { return }
             self.clearRecentCloudSpeech()
             self.stopSpeaking()
+            self.playbackNotice = "Voice couldn’t play. You can still read the reply."
         }
     }
 }
@@ -674,3 +688,18 @@ private enum VoiceError: LocalizedError {
     }
 }
 
+
+
+// A stable transcript alone cannot distinguish a soft pause from recognition lag.
+// Shorten the old two-second window only after a measured transition to quiet.
+enum SpeechQuietWindow {
+    static let speech: CGFloat = 0.20
+    static let early = Duration.milliseconds(1250)
+
+    static func ready(stable: Duration, sinceSound: Duration?, level: CGFloat?) -> Bool {
+        if stable >= .seconds(2) { return true }
+        guard stable >= early, let sinceSound, sinceSound >= early,
+              let level, level.isFinite, (0...0.12).contains(level) else { return false }
+        return true
+    }
+}

@@ -1,5 +1,6 @@
 import ActivityKit
 import Foundation
+import Combine
 import UIKit
 
 // MARK: - LiveActivityService
@@ -18,7 +19,7 @@ import UIKit
 typealias ToolCard = MaxActivityAttributes.ContentState.ToolCard
 
 @MainActor
-final class LiveActivityService {
+final class LiveActivityService: ObservableObject {
 
     static let shared = LiveActivityService()
     private init() {
@@ -38,6 +39,61 @@ final class LiveActivityService {
     private var cardExpiryTask: Task<Void, Never>?
     private var messageExpiryTask: Task<Void, Never>?
 
+    private var presenceAttempt = UUID()
+    @Published private(set) var lastMac: Date?
+    private var macKey: String { "max.island.mac." + StorageService.shared.accountScope }
+    var macEnabled: Bool { UserDefaults.standard.bool(forKey: macKey) }
+    var macStatus: String {
+        guard macEnabled else { return "MacBook status off" }
+        return MaxActivityAttributes.ContentState.recentMac(lastMac, at: .now)
+            ? "MacBook connected" : "No recent MacBook check-in"
+    }
+
+    func setMacEnabled(_ enabled: Bool) {
+        objectWillChange.send()
+        UserDefaults.standard.set(enabled, forKey: macKey)
+        if enabled { Task { await refreshMac() } } else { clearMac() }
+    }
+
+    func clearMac() {
+        presenceAttempt = UUID()
+        lastMac = nil
+        if currentState.toolCard?.kind == .mac, let card = currentState.toolCard { clearToolCard(matching: card) }
+        if currentState.macLastActive != nil { push(currentState) }
+    }
+
+    func refreshMac() async {
+        let scope = StorageService.shared.accountScope
+        guard macEnabled, scope == AuthService.shared.currentUser?.id else { return }
+        let attempt = UUID()
+        presenceAttempt = attempt
+        let date = try? await MacPresence.lastSeen(scope: scope)
+        guard presenceAttempt == attempt, macEnabled, !Task.isCancelled,
+              StorageService.shared.accountScope == scope else { return }
+        let valid = MaxActivityAttributes.ContentState.recentMac(date, at: .now) ? date : nil
+        if lastMac != valid {
+            lastMac = valid
+            push(currentState)
+        }
+    }
+
+    private var emailPromises: Int?
+    func refreshFollowUps() {
+        guard currentActivity != nil else { return }
+        let scope = StorageService.shared.accountScope
+        let count = (try? IslandDay.load(scope: scope))?.emailCount ?? 0
+        let value: Int? = count > 0 ? count : nil
+        if value != currentState.pendingEmails || currentState.macLastActive != lastMac {
+            emailPromises = value
+            push(currentState)
+        }
+    }
+
+    func clearDraft(_ id: UUID) {
+        guard let card = currentState.toolCard, card.draft?.id == id else { return }
+        clearToolCard(matching: card)
+    }
+
     static var showsVoiceText: Bool {
         get { UserDefaults.standard.bool(forKey: "max.island.showVoiceText") }
         set {
@@ -49,6 +105,10 @@ final class LiveActivityService {
     private func clearVoiceText() {
         var state = currentState
         state.snippet = ""
+        if let card = state.toolCard, card.kind == .recap {
+            state.toolCard = nil
+            cardExpiryTask?.cancel()
+        }
         if state != currentState { push(state) }
     }
 
@@ -69,6 +129,7 @@ final class LiveActivityService {
                 currentActivity = existing
                 push(.init(phase: .idle, snippet: ""))
             }
+            refreshFollowUps()
             return .resumed
         }
 
@@ -82,6 +143,7 @@ final class LiveActivityService {
                 content: .init(state: standbyState, staleDate: Date().addingTimeInterval(8 * 3600)),
                 pushType: nil
             )
+            refreshFollowUps()
             return .started
         } catch {
             currentActivity = nil
@@ -96,12 +158,15 @@ final class LiveActivityService {
     /// Replace an unrelated standby card and await delivery before the intent can suspend.
     func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "",
                         level: UInt8? = nil, clearCard: Bool = false, isStatus: Bool = false,
-                        thought: MaxActivityAttributes.ContentState.ThoughtCaptureState? = nil) async {
+                        thought: MaxActivityAttributes.ContentState.ThoughtCaptureState? = nil, replyID: UUID? = nil) async {
         if clearCard { cardExpiryTask?.cancel() }
         if let cameraSession { clearCamera(session: cameraSession) }
         let snippet = Self.showsVoiceText || isStatus ? String(text.unicodeScalars.prefix(160)) : ""
         var state = MaxActivityAttributes.ContentState(phase: phase, snippet: snippet,
                                                        toolCard: clearCard ? nil : currentState.toolCard)
+        state.macLastActive = currentState.macLastActive
+        state.pendingEmails = currentState.pendingEmails
+        state.replyID = replyID
         state.thought = thought
         state.audioLevel = level
         state.isVoiceSession = phase == .listening || phase == .thinking || phase == .speaking
@@ -138,6 +203,7 @@ final class LiveActivityService {
         let clipped = String(snippet.suffix(80))
         var state = currentState
         state.phase = phase
+        state.replyID = nil
         state.audioLevel = nil
         state.isVoiceSession = nil
         state.snippet = Self.showsVoiceText ? clipped : ""
@@ -225,7 +291,8 @@ final class LiveActivityService {
         push(state)
         if card.reminderStage != .setting {
             cardExpiryTask = Task { [weak self] in
-                let delay = card.countdownUntil.map { max(1, $0.timeIntervalSinceNow) } ?? (card.kind == .directions ? 90 : 25)
+                let fallback: TimeInterval = card.draft != nil ? 300 : (card.kind == .directions ? 90 : 25)
+                let delay = card.countdownUntil.map { max(1, $0.timeIntervalSinceNow) } ?? fallback
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 self?.clearToolCard(matching: card)
             }
@@ -252,6 +319,8 @@ final class LiveActivityService {
     // MARK: - Background refresh
 
     func refreshStaleDate() async {
+        await refreshMac()
+        refreshFollowUps()
         guard currentActivity != nil else {
             startPersistentSession()
             return
@@ -281,6 +350,10 @@ final class LiveActivityService {
         let activities = Activity<MaxActivityAttributes>.activities
         retiredIDs.formUnion(activities.map(\.id))
         generation = UUID()
+        presenceAttempt = UUID()
+        lastMac = nil
+        emailPromises = nil
+        IslandMailSession.shared.reset()
         removeCameraThumbnail()
         cameraSession = nil
         cameraImage = nil
@@ -303,14 +376,27 @@ final class LiveActivityService {
     private func push(_ state: MaxActivityAttributes.ContentState, alert: AlertConfiguration? = nil) {
         guard let activity = currentActivity else { return }
         if let old = currentState.toolCard?.navigationImageURL, old != state.toolCard?.navigationImageURL { try? FileManager.default.removeItem(at: old) }
-        currentState = state
+        var next = state
+        next.macLastActive = lastMac
+        next.pendingEmails = emailPromises
+        currentState = next
+        let display = next.displayState()
+        var expiry = Date().addingTimeInterval(8 * 3600)
+        if display.activeVoice {
+            expiry = Date().addingTimeInterval(150)
+        }
+        if let mac = lastMac, MaxActivityAttributes.ContentState.recentMac(mac, at: .now),
+           !display.activeVoice || display.toolCard?.kind == .mac {
+            expiry = min(expiry, mac.addingTimeInterval(MaxActivityAttributes.ContentState.macLifetime))
+        }
+        let stale = expiry
         let version = generation
         let previous = updateTask
         previous?.cancel()
         updateTask = Task {
             await previous?.value
             guard !Task.isCancelled, generation == version, currentActivity?.id == activity.id else { return }
-            await activity.update(.init(state: state, staleDate: Date().addingTimeInterval(8 * 3600)), alertConfiguration: alert)
+            await activity.update(.init(state: display, staleDate: stale), alertConfiguration: alert)
         }
     }
 

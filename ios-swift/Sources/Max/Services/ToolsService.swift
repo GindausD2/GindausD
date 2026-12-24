@@ -702,18 +702,32 @@ final class ToolsService {
     static func navigationDestination(in text: String) -> String? {
         let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let spoken = phrase.replacingOccurrences(of: #"^(?:hey Max[, ]+|Max[, ]+)"#, with: "", options: [.regularExpression, .caseInsensitive])
-        for prefix in ["take me to ", "navigate to ", "directions to ", "give me directions to "] where spoken.lowercased().hasPrefix(prefix) {
+        let find = #"^(?:find|show me|where is|where's) (?:me )?(?:a |the )?(.+)$"#
+        let query = spoken.replacingOccurrences(of: find, with: "$1", options: [.regularExpression, .caseInsensitive])
+        if query != spoken, nearbySearchTerm(query) != nil { return query }
+        for prefix in ["take me to ", "navigate to ", "directions to ", "give me directions to ",
+                       "set navigation to ", "get directions to ", "show me directions to "] where spoken.lowercased().hasPrefix(prefix) {
             let name = spoken.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
             if !name.isEmpty { return name }
         }
         return nil
     }
 
+    static func nearbySearchTerm(_ input: String) -> String? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let expression = #"\b(?:near me|nearby|nearest|closest)\b"#
+        guard text.range(of: expression, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
+        let name = text.replacingOccurrences(of: expression, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"^(?:the|a|an)\s+"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
     func navigationReply(to destination: String) async -> String {
         let raw = await previewNavigation(input: ["destination": destination])
         let result = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
         if result?["success"] as? Bool == true {
-            return "I found \(result?["destination"] as? String ?? destination). Tap Navigate to open Apple Maps."
+            return "I found \(result?["destination"] as? String ?? destination). Tap Go to open Apple Maps."
         }
         return result?["error"] as? String ?? "Max couldn’t find a map for that destination."
     }
@@ -724,12 +738,38 @@ final class ToolsService {
         let destination = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !destination.isEmpty, destination.count <= 250 else { return encodeResult(["error": "Choose a valid destination."]) }
         let request = MKLocalSearch.Request()
+        var origin: CLLocation?
         request.naturalLanguageQuery = destination
+        if let nearby = Self.nearbySearchTerm(destination) {
+            let permission = CLLocationManager().authorizationStatus
+            guard permission == .authorizedWhenInUse || permission == .authorizedAlways,
+                  let here = await CurrentWeatherService.deviceLocation(),
+                  here.horizontalAccuracy <= 3000, !Task.isCancelled,
+                  StorageService.shared.accountScope == scope else {
+                return encodeResult(["error": "I couldn’t get a recent location. Check location access in Max or give me an address."])
+            }
+            origin = here
+            request.naturalLanguageQuery = nearby
+            request.region = MKCoordinateRegion(center: here.coordinate, latitudinalMeters: 12000, longitudinalMeters: 12000)
+        }
         do {
             let response = try await MKLocalSearch(request: request).start()
             guard !Task.isCancelled, StorageService.shared.accountScope == scope else { return encodeResult(["error": "Session changed."]) }
-            guard let item = response.mapItems.first else { return encodeResult(["error": "No matching location. Ask for a more specific address."]) }
-            if response.mapItems.count > 1 {
+            let item: MKMapItem
+            if let origin {
+                let nearby = response.mapItems.compactMap { candidate -> (MKMapItem, CLLocationDistance)? in
+                    guard let distance = candidate.placemark.location?.distance(from: origin),
+                          distance <= 10000 else { return nil }
+                    return (candidate, distance)
+                }
+                guard let closest = nearby.min(by: { $0.1 < $1.1 }) else {
+                    return encodeResult(["error": "No nearby match within 10 km. Try a neighborhood or full address."])
+                }
+                item = closest.0
+            } else if let match = response.mapItems.first {
+                item = match
+            } else { return encodeResult(["error": "No matching location. Ask for a more specific address."]) }
+            if origin == nil && response.mapItems.count > 1 {
                 return encodeResult(["error": "Multiple locations match. Ask for the city or full address.", "matches": response.mapItems.prefix(3).map { $0.placemark.title ?? $0.name ?? destination }])
             }
             let coordinate = item.placemark.coordinate
@@ -744,7 +784,7 @@ final class ToolsService {
             card.navigationURL = components.url
             let options = MKMapSnapshotter.Options()
             options.region = MKCoordinateRegion(center: coordinate, latitudinalMeters: 900, longitudinalMeters: 900)
-            options.size = CGSize(width: 300, height: 90)
+            options.size = CGSize(width: 144, height: 117)
             options.scale = 2
             async let route = travelEstimate(to: item)
             if let snapshot = try? await MKMapSnapshotter(options: options).start(),
@@ -773,7 +813,7 @@ final class ToolsService {
             }
             LiveActivityService.shared.showToolCard(card)
             var result: [String: Any] = ["success": true, "destination": title, "address": address,
-                                         "message": "Destination found. Tap Navigate to open Apple Maps. Navigation has not started."]
+                                         "message": "Destination found. Tap Go to open Apple Maps. Navigation has not started."]
             if let estimate = card.routeSummary { result["routeEstimate"] = estimate }
             return encodeResult(result)
         } catch {
