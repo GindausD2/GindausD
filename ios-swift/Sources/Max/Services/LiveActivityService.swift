@@ -174,6 +174,23 @@ final class LiveActivityService: ObservableObject {
         currentActivity?.activityState == .active || currentActivity?.activityState == .stale
     }
 
+    var activeIslandID: String? { hasActiveIsland ? currentActivity?.id : nil }
+
+    /// Observe this specific activity even during a recognition callback, model
+    /// request or deferred ActivityKit update, when polling the UI isn't enough.
+    func stopVoiceOnDismissal() -> Task<Void, Never>? {
+        guard let activity = currentActivity else { return nil }
+        return Task {
+            for await state in activity.activityStateUpdates {
+                guard !Task.isCancelled else { return }
+                if state == .ended || state == .dismissed {
+                    IslandVoiceTurn.shared.endSession()
+                    return
+                }
+            }
+        }
+    }
+
     // A preview never writes a message, changes tools, confirms an action or starts audio.
     func previewAnswer(_ text: String, scope: String) {
         guard !Task.isCancelled, Self.showsVoiceText, hasActiveIsland, currentState.phase == .thinking,
@@ -463,6 +480,7 @@ final class LiveActivityService: ObservableObject {
     // MARK: - Stop (sign-out / explicit dismiss)
 
     func stopPersistentSession() {
+        IslandVoiceTurn.shared.endSession()
         let activities = Activity<MaxActivityAttributes>.activities
         retiredIDs.formUnion(activities.map(\.id))
         generation = UUID()

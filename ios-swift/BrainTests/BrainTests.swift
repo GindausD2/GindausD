@@ -64,6 +64,25 @@ final class BrainTests: XCTestCase {
         XCTAssertTrue(ConnectedMemoryEngine.search("morning", sources: [source], state: state, project: project.id).isEmpty)
     }
 
+    func testProjectNamesRespectWordBoundariesAndDistinctMentions() {
+        let projects = ["Max", "Max AI", "Max AI Mobile", "Café", "Cafe"]
+        XCTAssertEqual(MemoryIdentity.matchingProjects(projects, in: "Hey Max, resume Max AI."), ["Max AI"])
+        XCTAssertEqual(MemoryIdentity.matchingProjects(projects, in: "Max AI Mobile and Max"), ["Max", "Max AI Mobile"])
+        XCTAssertEqual(MemoryIdentity.matchingProjects(projects, in: "What is the database for CAFE?"), ["Café"])
+        XCTAssertEqual(MemoryIdentity.matchingProjects(projects, in: "Max", exact: true), ["Max"])
+        XCTAssertTrue(MemoryIdentity.matchingProjects(projects, in: "Max, recall my job.").isEmpty)
+        XCTAssertTrue(MemoryIdentity.matchingProjects(projects, in: "Maximum speed").isEmpty)
+        XCTAssertTrue(MemoryIdentity.matchingProjects(projects, in: "resume Max", exact: true).isEmpty)
+    }
+
+    func testShortFactCueRequiresTheWholeKey() {
+        XCTAssertEqual(MemoryIdentity.cue("Hey Max, recall my working hours."), "work schedule")
+        XCTAssertEqual(MemoryIdentity.cue("Café?"), "cafe")
+        XCTAssertNil(MemoryIdentity.cue("Hey Max!"))
+        XCTAssertNil(MemoryIdentity.cue("..."))
+        XCTAssertNotEqual(MemoryIdentity.cue("Change my working hours tomorrow"), "work schedule")
+    }
+
     func testDCurrentInputsAndSafeStop() throws {
         let skill = try teach()
         var context = BrainContext(owner: owner, open: ["First"])

@@ -72,20 +72,7 @@ struct ProjectResume {
     }
 
     static func matchingProjectNames(_ projects: [String], in text: String, exact: Bool) -> [String] {
-        let normalized = MemoryIdentity.normalize(text)
-        if exact { return projects.filter { MemoryIdentity.normalize($0) == normalized } }
-        let matches = projects.filter { MemoryIdentity.mentions($0, in: text) }
-        return matches.filter { name in
-            // Ignore a short project name that occurs only within a longer matched project name.
-            let padded = " " + normalized + " "
-            let alternatives = matches.filter { other in
-                MemoryIdentity.normalize(other) != MemoryIdentity.normalize(name) && MemoryIdentity.mentions(name, in: other)
-            }
-            let remainder = alternatives.sorted { $0.count > $1.count }.reduce(padded) { input, other in
-                input.replacingOccurrences(of: " " + MemoryIdentity.normalize(other) + " ", with: " ")
-            }
-            return MemoryIdentity.mentions(name, in: remainder)
-        }
+        MemoryIdentity.matchingProjects(projects, in: text, exact: exact)
     }
 
     static func recognizes(_ text: String) -> Bool {
@@ -101,7 +88,7 @@ struct ProjectResume {
 
 extension StorageService {
     var resumeProjects: [String] {
-        guard usesSavedMemory else { return [] }
+        guard accountScope != "signed-out", usesSavedMemory else { return [] }
         var seen: Set<String> = []
         return recallFacts().compactMap(\.project).sorted().filter { seen.insert(MemoryIdentity.normalize($0)).inserted }
     }

@@ -52,14 +52,37 @@ internal class BrainCueGate(spoken: Boolean, command: BrainCommand?) {
     }
 }
 
+/** The first deadline requests a final transcript. Only the second expires it.
+ * A manual finish or Android's end-of-speech event may get there first.
+ */
+internal class RecognitionTurn(private var result: ((String?) -> Unit)?) {
+    var finalizing = false
+        private set
+
+    fun beginFinal(): Boolean {
+        if (result == null || finalizing) return false
+        finalizing = true
+        return true
+    }
+
+    fun complete(text: String?) {
+        val deliver = result
+        result = null
+        deliver?.invoke(text)
+    }
+
+    fun cancel() { result = null }
+}
+
 /** One foreground turn at a time. A stopped turn can never finish a newer one. */
 @MainThread
 class VoiceService(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
-    private var result: ((String?) -> Unit)? = null
-    private var finishing = false
-    private val listenTimeout = Runnable { finishListening(null) }
+    private var capture: RecognitionTurn? = null
+    private val listenTimeout = Runnable {
+        if (capture?.finalizing == true) finishListening(null) else stopListening()
+    }
     private var released = false
 
     fun hasOnDeviceRecognition(): Boolean =
@@ -73,7 +96,7 @@ class VoiceService(private val context: Context) {
             onResult(null)
             return
         }
-        result = onResult
+        capture = RecognitionTurn(onResult)
         try {
             // EXTRA_PREFER_OFFLINE alone is a hint. Never use the default provider without consent.
             val local = hasOnDeviceRecognition()
@@ -126,8 +149,7 @@ class VoiceService(private val context: Context) {
     // at this point would discard the user's words before onResults arrives.
     fun stopListening() {
         val session = recognizer ?: return
-        if (finishing) return
-        waitForFinalResult()
+        if (!waitForFinalResult()) return
         try {
             session.stopListening()
         } catch (_: RuntimeException) {
@@ -135,30 +157,29 @@ class VoiceService(private val context: Context) {
         }
     }
 
-    private fun waitForFinalResult() {
-        if (finishing) return
-        finishing = true
+    private fun waitForFinalResult(): Boolean {
+        if (capture?.beginFinal() != true) return false
         main.removeCallbacks(listenTimeout)
         main.postDelayed(listenTimeout, 8_000)
+        return true
     }
 
     fun cancelListening() {
-        result = null
+        capture?.cancel()
         finishListening(null)
     }
 
     private fun finishListening(text: String?) {
-        val deliver = result
+        val turn = capture
         val session = recognizer
-        result = null
+        capture = null
         recognizer = null
-        finishing = false
         main.removeCallbacks(listenTimeout)
         if (session != null) {
             if (text == null) runCatching { session.cancel() }
             runCatching { session.destroy() }
         }
-        deliver?.invoke(text)
+        turn?.complete(text)
     }
 
     private var engine: TextToSpeech? = null

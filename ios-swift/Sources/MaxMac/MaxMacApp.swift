@@ -8,6 +8,7 @@ struct MaxMacApp: App {
     @StateObject private var guidance = MacLiveGuidance()
     @StateObject private var thoughts = ThoughtStore()
     @AppStorage("max.shareMacPresence") private var shareMacStatus = false
+    @State private var showRequests = false
     @State private var showBrain = false
     @State private var showMeeting = false
     @State private var showWindowText = false
@@ -30,12 +31,14 @@ struct MaxMacApp: App {
                     Toggle("Share Mac activity time with iPhone",
                            isOn: $shareMacStatus)
                         .help("Share only the time Max was active via your linked private iCloud account while this window is open.")
+                    Button("Watch requests", systemImage: "applewatch") { showRequests = true }
                     Button("Max Brain", systemImage: "brain") { showBrain = true }
                     Button("Read a window", systemImage: "text.viewfinder") { showWindowText = true }
                     if #available(macOS 26.0, *) {
                         Button("Meeting Notes", systemImage: "waveform") { showMeeting = true }
                     }
                 }
+                .sheet(isPresented: $showRequests) { WatchMacRequestView() }
                 .sheet(isPresented: $showBrain) { BrainPeerView(localInputs: { try thoughts.brainInputs(owner: $0) }) }
                 .sheet(isPresented: $showWindowText) { WindowTextView(guidance: guidance) }
                 .sheet(isPresented: $showMeeting) {

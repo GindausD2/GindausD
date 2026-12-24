@@ -2,6 +2,7 @@ package com.gindausd.max.services
 
 import com.gindausd.max.Config
 import com.gindausd.max.Message
+import com.gindausd.max.brain.BrainCommand
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -66,6 +67,10 @@ internal object MaxChatProtocol {
         if (turn == null || turn.role != "user" || turn.isStreaming ||
             (turn.content.isBlank() && image == null) || turn.content.length > MAX_TEXT) {
             throw ChatFailure("Send a short message or choose a photo.")
+        }
+        // The home screen handles these locally. Enforce the boundary for alternate callers too.
+        if (BrainCommand.parse(turn.content) != null) {
+            throw ChatFailure("Open Max Brain to review this request on your device.")
         }
         if (image != null && (image.size !in 5..300000 ||
                     image[0] != 0xFF.toByte() || image[1] != 0xD8.toByte() || image[2] != 0xFF.toByte() ||

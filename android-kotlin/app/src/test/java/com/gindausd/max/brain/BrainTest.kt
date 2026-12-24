@@ -294,6 +294,37 @@ class BrainTest {
         assertNull(BrainCommand.parse("Explain how rainbows form"))
     }
 
+    @Test fun spokenFactsAndCorrectionsAlwaysRequireReviewOnDevice() {
+        val fact = BrainCommand.Fact("review day", "Friday")
+        for (prompt in listOf(
+            "Hey, Max. Could you please remember that my review day is Friday?",
+            "Can you remember, my review day is Friday?",
+            "Max, I want you to save my review day is Friday.",
+            "Please update my review day to Friday.",
+            "Change my review day to Friday",
+            "Correct my review day to Friday."
+        )) assertEquals(prompt, fact, BrainCommand.parse(prompt))
+        for (prompt in listOf("Can you tell me my review day?", "Hey Max, do you remember my review day?"))
+            assertEquals(BrainCommand.Recall("review day"), BrainCommand.parse(prompt))
+        assertEquals(BrainCommand.Remind("call Sam", 3_600_000L),
+            BrainCommand.parse("Hey, Max! Could you remind me to call Sam in one hour?"))
+        assertEquals(BrainCommand.Teach(plan, true),
+            BrainCommand.parse("Please correct my Weekly report to include open tasks and completed tasks"))
+        assertNull(BrainCommand.parse("Could you explain how rainbows form?"))
+    }
+
+    @Test fun malformedMemoryIntentsDoNotFallThroughToTheCloud() {
+        for (prompt in listOf(
+            "Hey, Max. Please remember",
+            "Please save that Friday works better for me",
+            "Could you recall " + "private".repeat(250),
+            "Hey Max! Can you delete my saved facts?",
+            "Change my passcode to a secret",
+            "Do you remember what I told you?",
+            "What is my " + "color".repeat(20)
+        )) assertEquals(prompt, BrainCommand.Clarify, BrainCommand.parse(prompt))
+    }
+
     @Test fun remindersFactsAndRecapsAreLocalProposals() {
         assertEquals(BrainCommand.Fact("review day", "Thursday"), BrainCommand.parse("Remember that my review day is Thursday."))
         assertEquals(BrainCommand.Recall("review day"), BrainCommand.parse("What is my review day?"))

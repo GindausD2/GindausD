@@ -187,9 +187,10 @@ final class ToolsService {
         let key = (input["key"] as? String).map(MemoryIdentity.key)
         let matches = store.memoryLookup(project: project, userText: userText)
             .filter { key == nil || key == "" || MemoryIdentity.key($0.key) == key }
-        let projects = Set(store.recallFacts().compactMap(\.project))
-        let mentions = projects.filter { MemoryIdentity.mentions($0, in: userText) }
-        let projectRequest = project != nil || MemoryIdentity.mentions("project", in: userText)
+        let projects = store.resumeProjects
+        let mentions = MemoryIdentity.matchingProjects(projects, in: userText)
+        let projectRequest = project != nil || MemoryIdentity.mentions("project", in: userText) ||
+            MemoryIdentity.genericProject(userText)
         if mentions.count > 1 || (mentions.isEmpty && projects.count > 1 && projectRequest) {
             return (encodeResult(["clarify": "Ask which project the user means before answering."]), [])
         }
@@ -199,21 +200,40 @@ final class ToolsService {
         let formatter = ISO8601DateFormatter()
         let history = MemoryIdentity.requestsHistory(userText)
         var rows: [[String: Any]] = []
+        var truncated = matches.count > 12
         var references: [String] = []
         for fact in matches.sorted(by: { $0.updatedAt > $1.updatedAt }).prefix(12) {
             var row: [String: Any] = [
                 "id": fact.id, "key": fact.key, "value": fact.value, "scope": fact.scopeLabel,
                 "updatedAt": formatter.string(from: fact.updatedAt), "source": fact.source ?? "Saved memory"
             ]
-            if history {
-                row["superseded"] = (fact.revisions ?? []).suffix(4).reversed().map {
-                    ["value": $0.value, "supersededAt": formatter.string(from: $0.supersededAt),
-                     "status": "historical, no longer current"]
-                }
+            // A long history must never hide the current value or suppress all
+            // later matches. Leave room for the envelope and retrieval guidance.
+            guard encodeResult(["facts": rows + [row]]).utf8.count <= 11500 else {
+                truncated = true
+                continue
             }
-            guard encodeResult(["facts": rows + [row]]).utf8.count <= 12000 else { break }
+            if history {
+                var previous: [[String: String]] = []
+                for revision in (fact.revisions ?? []).suffix(4).reversed() {
+                    let item = ["value": revision.value, "supersededAt": formatter.string(from: revision.supersededAt),
+                                "status": "historical, no longer current"]
+                    var candidate = row
+                    candidate["superseded"] = previous + [item]
+                    guard encodeResult(["facts": rows + [candidate]]).utf8.count <= 11500 else {
+                        truncated = true
+                        break
+                    }
+                    previous.append(item)
+                    row = candidate
+                }
+                if (fact.revisions?.count ?? 0) > previous.count { truncated = true }
+            }
             rows.append(row)
             references.append(fact.id)
+        }
+        if truncated {
+            return (encodeResult(["facts": rows, "truncated": true, "message": "Some facts or history did not fit. Ask for a specific key or suggest opening Memory. Do not infer that missing facts were never saved."]), references)
         }
         return (encodeResult(["facts": rows, "message": "These are the saved facts for the requested scope. When empty, say you have no matching saved fact. Do not infer one from old chats, cards, notes, or events."]), references)
     }

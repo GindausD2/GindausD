@@ -73,6 +73,67 @@ final class AdvancedMemoryTests: XCTestCase {
         }
     }
 
+    func testPersonalCueNeverOverwritesAProjectAndRespectsCorrections() async throws {
+        try await isolated { store, scope in
+            let project = try proposal(store, key: "color", value: "blue", project: "Max")
+            let projectID = try XCTUnwrap(store.saveApprovedFact(project, value: project.value))
+            XCTAssertNil(store.answerKnownFact("Color?"))
+            let personal = try proposal(store, key: "color", value: "green", text: "Hey Max, remember my color is green.")
+            XCTAssertNil(personal.previous)
+            XCTAssertNil(personal.project)
+            let id = try XCTUnwrap(store.saveApprovedFact(personal, value: personal.value))
+            XCTAssertEqual(store.answerKnownFact("Color?")?.1, [id])
+            XCTAssertEqual(store.answerKnownFact("What color does Max use?")?.1, [projectID])
+            XCTAssertTrue(store.updateFact(id: id, value: "orange", accountScope: scope))
+            let answer = try XCTUnwrap(store.answerKnownFact("Max, recall my color."))
+            XCTAssertEqual(answer.1, [id])
+            XCTAssertTrue(answer.0.contains("orange"))
+            XCTAssertFalse(answer.0.contains("green"))
+            XCTAssertNil(store.answerKnownFact("Change my color tomorrow"))
+            store.setMemoryEnabled(false, accountScope: scope)
+            XCTAssertNil(store.answerKnownFact("Color?"))
+            store.setMemoryEnabled(true, accountScope: scope)
+            XCTAssertTrue(store.forgetFact(id: id, accountScope: scope))
+            XCTAssertNil(store.answerKnownFact("Color?"))
+            XCTAssertEqual(store.recallFacts().map(\.value), ["blue"])
+        }
+    }
+
+    func testNestedProjectReadWriteAndToolRecallAgree() async throws {
+        try await isolated { store, _ in
+            let short = try proposal(store, value: "SQLite", project: "Max")
+            let shortID = try XCTUnwrap(store.saveApprovedFact(short, value: short.value))
+            let long = try proposal(store, value: "Postgres", project: "Max AI", text: "Max AI uses Postgres")
+            let longID = try XCTUnwrap(store.saveApprovedFact(long, value: long.value))
+            XCTAssertNotEqual(shortID, longID)
+            let question = "Hey Max, what database does Max AI use?"
+            XCTAssertEqual(store.answerKnownFact(question)?.1, [longID])
+            XCTAssertEqual(ToolsService.shared.scopedFacts(input: ["key": "database"], userText: question).1, [longID])
+            let correction = try proposal(store, value: "MySQL", text: "Remember Max AI uses MySQL now.")
+            XCTAssertEqual(store.saveApprovedFact(correction, value: correction.value), longID)
+            XCTAssertEqual(store.answerKnownFact("What database does Max use?")?.1, [shortID])
+            XCTAssertTrue(store.memoryLookup(project: nil, userText: "Compare Max and Max AI").isEmpty)
+            guard case .clarify = store.resolveFact(key: "database", value: "MariaDB", project: "Max",
+                                                    userText: "Remember Max and Max AI use MariaDB") else {
+                return XCTFail("Multiple project names must require a choice")
+            }
+        }
+    }
+
+    func testLongHistoryRetainsCurrentFactAndSignalsOmissions() async throws {
+        try await isolated { store, scope in
+            let original = try proposal(store, key: "description", value: String(repeating: "月", count: 2000))
+            let id = try XCTUnwrap(store.saveApprovedFact(original, value: original.value))
+            XCTAssertTrue(store.updateFact(id: id, value: String(repeating: "海", count: 2000), accountScope: scope))
+            XCTAssertTrue(store.updateFact(id: id, value: "Current description", accountScope: scope))
+            let response = ToolsService.shared.scopedFacts(input: ["key": "description"], userText: "Show my previous version")
+            XCTAssertEqual(response.1, [id])
+            XCTAssertTrue(response.0.contains("Current description"))
+            XCTAssertTrue(response.0.contains("truncated"))
+            XCTAssertLessThanOrEqual(response.0.utf8.count, 12000)
+        }
+    }
+
     func testDeleteDropsRetrievalAndInvalidatesOldReviewAndChatContext() async throws {
         try await isolated { store, scope in
             let fact = try proposal(store, key: "work schedule", value: "9 to 5")

@@ -1,7 +1,7 @@
 name: Max Island simulator
 on:
   push:
-    branches: [codex/max-island-glacier]
+    branches: ['codex/max-conversation-devices', codex/max-island-glacier]
   workflow_dispatch:
 permissions:
   contents: read

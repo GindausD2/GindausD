@@ -151,7 +151,11 @@ fun HomeScreen(
                     Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.max_logo), null, Modifier.size(28.dp))
                         Text(status, Modifier.padding(horizontal = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = Color(0xFF8BD7FF))
-                        Text("LIVE", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA7ECCC))
+                        if (state == ConversationState.LISTENING) {
+                            TextButton(onClick = viewModel::finishListening) {
+                                Text("Finish", color = Color(0xFFA7ECCC))
+                            }
+                        } else Text("LIVE", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA7ECCC))
                     }
                 }
             }
@@ -179,7 +183,11 @@ fun HomeScreen(
                 )
                 Spacer(Modifier.width(8.dp))
                 IconButton(modifier = Modifier.size(58.dp).semantics {
-                    contentDescription = if (idle) "Talk to Max" else "Stop Max"
+                    contentDescription = when (state) {
+                        ConversationState.IDLE -> "Talk to Max"
+                        ConversationState.LISTENING -> "Cancel recording"
+                        else -> "Stop Max"
+                    }
                 }, onClick = { if (idle) listen() else viewModel.stop() }) {
                     Box(contentAlignment = Alignment.Center) {
                         OrbView(state = OrbState.valueOf(state.name), sizeDp = 54.dp)

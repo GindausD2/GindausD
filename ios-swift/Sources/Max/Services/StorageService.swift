@@ -29,7 +29,10 @@ final class StorageService {
     func setAccountScope(_ scope: String) {
         let changed = accountScope != scope
         UserDefaults.standard.set(scope, forKey: "max.storage.scope")
-        if changed { publishReminderWidget() }
+        if changed {
+            FactApproval.shared.cancel()
+            publishReminderWidget()
+        }
     }
     private func scoped(_ key: String, scope: String? = nil) -> String { "max.account.\(scope ?? accountScope).\(key)" }
     private func readData(for key: String, scope: String? = nil) -> Data? {
@@ -98,6 +101,7 @@ final class StorageService {
     func setMemoryEnabled(_ enabled: Bool, accountScope expected: String) {
         guard accountScope == expected else { return }
         if !enabled {
+            FactApproval.shared.cancel()
             BrainHost.clearSession(scope: expected)
             if let store = try? BrainHost.vault(expected, management: true) {
                 try? store.edit(at: Date()) {
@@ -325,42 +329,43 @@ final class StorageService {
         }
 
         let facts = recallFacts()
-        let allProjects = Array(Set(facts.compactMap(\.project))).sorted()
+        let allProjects = resumeProjects
         var candidates = facts.filter { MemoryIdentity.key($0.key) == canonicalKey }
-        let wantsProject = userText.map { MemoryIdentity.mentions("project", in: $0) || MemoryIdentity.mentions("this app", in: $0) } ?? false
-        let namedScope = scope.flatMap { name in
-            userText == nil || MemoryIdentity.mentions(name, in: userText ?? "") ? name : nil
-        }
-        let mentionedProjects = userText.map { text in allProjects.filter { MemoryIdentity.mentions($0, in: text) } } ?? []
+        let requested = userText.map { MemoryIdentity.genericProject($0) } ?? false
+        let wantsProject = requested || (userText.map { MemoryIdentity.mentions("project", in: $0) } ?? false)
+        // Consider the proposed name alongside existing names so a new "Max AI"
+        // is not interpreted as a correction to an existing "Max" project.
+        let possible = allProjects + (scope.map { [$0] } ?? [])
+        let mentionedProjects = userText.map { MemoryIdentity.matchingProjects(possible, in: $0) } ?? []
         if mentionedProjects.count > 1 {
             return .clarify("Which project should I update: \(mentionedProjects.joined(separator: ", "))?")
         }
-        let inferredScope = namedScope ?? mentionedProjects.first
-        if let inferredScope {
-            candidates = candidates.filter { MemoryIdentity.normalize($0.project ?? "") == MemoryIdentity.normalize(inferredScope) }
-        } else if wantsProject || scope != nil {
-            candidates = candidates.filter { $0.project != nil }
-            if allProjects.count > 1 {
+        var inferredScope = userText == nil ? scope : mentionedProjects.first
+        if inferredScope == nil && (wantsProject || scope != nil) {
+            if requested, allProjects.count == 1, let only = allProjects.first,
+               scope == nil || MemoryIdentity.normalize(scope ?? "") == MemoryIdentity.normalize(only) {
+                inferredScope = only
+            } else if allProjects.count > 1 {
                 return .clarify("Which project should I update: \(allProjects.joined(separator: ", "))?")
-            }
-            if allProjects.isEmpty {
+            } else {
                 return .clarify("What is the name of the project I should remember this for?")
             }
-        } else if userText == nil {
-            candidates = candidates.filter { $0.project == nil }
         }
+        let group = MemoryIdentity.normalize(inferredScope ?? "")
+        candidates = candidates.filter { MemoryIdentity.normalize($0.project ?? "") == group }
         guard candidates.count <= 1 else {
             let labels = Array(Set(candidates.map(\.scopeLabel))).sorted()
             return .clarify("Which saved fact should I update? \(labels.joined(separator: ", ")). You can also choose it directly in Your Space → Memory.")
         }
         let previous = candidates.first
-        let destination = previous?.project ?? inferredScope ?? ((wantsProject || scope != nil) ? allProjects.first : nil)
+        let destination = previous?.project ?? inferredScope
         return .review(FactProposal(account: accountScope, key: previous?.key ?? key, project: destination,
                                     value: value, previous: previous, generation: memoryGeneration))
     }
 
     func saveApprovedFact(_ proposal: FactProposal, value: String, source: String = "Reviewed in chat") -> String? {
-        guard accountScope == proposal.account, usesSavedMemory, memoryGeneration == proposal.generation else { return nil }
+        guard accountScope != "signed-out", accountScope == proposal.account, usesSavedMemory,
+              memoryGeneration == proposal.generation else { return nil }
         return writeFact(key: proposal.key, value: value, project: proposal.project, replacing: proposal.previous?.id, source: source)
     }
 
@@ -395,6 +400,7 @@ final class StorageService {
     }
 
     func rememberFact(key: String, value: String) {
+        guard accountScope != "signed-out", usesSavedMemory else { return }
         if case .review(let proposal) = resolveFact(key: key, value: value, project: nil) {
             _ = writeFact(key: proposal.key, value: value, project: proposal.project, replacing: proposal.previous?.id, source: "Saved fact")
         }
@@ -438,42 +444,44 @@ final class StorageService {
     }
 
     func memoryLookup(project: String?, userText: String) -> [UserMemory] {
-        guard usesSavedMemory else { return [] }
+        guard accountScope != "signed-out", usesSavedMemory else { return [] }
         let facts = recallFacts()
-        let projects = Set(facts.compactMap(\.project))
-        let mentioned = projects.filter { MemoryIdentity.mentions($0, in: userText) }
+        let projects = resumeProjects
+        let mentioned = MemoryIdentity.matchingProjects(projects, in: userText)
         if mentioned.count > 1 { return [] }
         if let name = mentioned.first {
             return facts.filter { MemoryIdentity.normalize($0.project ?? "") == MemoryIdentity.normalize(name) }
         }
-        if let project {
-            // A tool cannot select an unmentioned project when several are possible.
-            guard projects.count == 1, let only = projects.first,
-                  MemoryIdentity.normalize(only) == MemoryIdentity.normalize(project),
-                  ["my project", "this project", "the project"].contains(where: { MemoryIdentity.mentions($0, in: userText) }) else { return [] }
-            return facts.filter { MemoryIdentity.normalize($0.project ?? "") == MemoryIdentity.normalize(only) }
-        }
-        if MemoryIdentity.mentions("project", in: userText) {
-            guard ["my project", "this project", "the project"].contains(where: { MemoryIdentity.mentions($0, in: userText) }),
-                  projects.count == 1, let only = projects.first else { return [] }
+        let generic = MemoryIdentity.genericProject(userText)
+        if project != nil || generic || MemoryIdentity.mentions("project", in: userText) {
+            guard generic, projects.count == 1, let only = projects.first,
+                  project == nil || MemoryIdentity.normalize(only) == MemoryIdentity.normalize(project ?? "") else { return [] }
             return facts.filter { MemoryIdentity.normalize($0.project ?? "") == MemoryIdentity.normalize(only) }
         }
         return facts.filter { $0.project == nil }
     }
 
     func isProjectMemoryQuestion(_ text: String) -> Bool {
-        let normalized = MemoryIdentity.normalize(text)
-        guard ["what ", "which ", "how ", "where ", "when ", "why "].contains(where: normalized.hasPrefix) else { return false }
+        let normalized = MemoryIdentity.normalize(MemoryIdentity.withoutGreeting(text))
+        guard ["what ", "which ", "how ", "where ", "when ", "why ", "who ", "recall "].contains(where: normalized.hasPrefix) else { return false }
         return MemoryIdentity.mentions("project", in: text)
-            || recallFacts().compactMap(\.project).contains { MemoryIdentity.mentions($0, in: text) }
+            || MemoryIdentity.genericProject(text)
+            || !MemoryIdentity.matchingProjects(resumeProjects, in: text).isEmpty
     }
 
     func answerKnownFact(_ question: String) -> (String, [String])? {
-        guard usesSavedMemory else { return nil }
-        let normalized = MemoryIdentity.normalize(question)
+        guard accountScope != "signed-out", usesSavedMemory else { return nil }
+        let normalized = MemoryIdentity.normalize(MemoryIdentity.withoutGreeting(question))
+        let facts = memoryLookup(project: nil, userText: question)
+        if let cue = MemoryIdentity.cue(question) {
+            let direct = facts.filter { $0.project == nil && MemoryIdentity.key($0.key) == cue }
+            if direct.count > 1 { return ("I found conflicting saved facts. Which one should I use?", []) }
+            if let fact = direct.first {
+                return ("From Memory · \(fact.scopeLabel) · \(fact.key): \(fact.value)", [fact.id])
+            }
+        }
         guard ["what ", "which ", "who ", "where ", "when "].contains(where: normalized.hasPrefix),
               !["should", "next", "try", "remember"].contains(where: { MemoryIdentity.mentions($0, in: question) }) else { return nil }
-        let facts = memoryLookup(project: nil, userText: question)
         let exact = facts.filter { MemoryIdentity.mentions($0.key, in: question) }
         let canonicalKeys = ["database", "architecture", "job", "work schedule"]
         let subject = canonicalKeys.first { MemoryIdentity.mentions($0, in: question) }

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 struct StartMaxIslandIntent: LiveActivityIntent {
     static var isDiscoverable: Bool { false }
     static var title: LocalizedStringResource = "Start Max Island"
-    static var description = IntentDescription("Show Max’s orb without opening the app.")
+    static var description = IntentDescription("Show the Max logo without opening the app.")
     static let openAppWhenRun = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
@@ -54,7 +54,7 @@ struct AskMaxAboutScreenIntent: AudioRecordingIntent, LiveActivityIntent {
               let image = UIImage(data: screenshot.data), let jpeg = PhotoUpload.jpeg(image) else {
             throw IslandVoiceTurn.Notice("Choose a readable screenshot and try again.")
         }
-        try await IslandVoiceTurn.shared.activate(screen: jpeg)
+        try await IslandVoiceTurn.shared.activate(screen: jpeg, returnWhenListening: true)
         return .result()
     }
 }

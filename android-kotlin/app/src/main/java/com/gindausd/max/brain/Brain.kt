@@ -376,7 +376,17 @@ sealed class BrainCommand {
 
     companion object {
         private val space = Regex("\\s+")
-        private val preamble = Regex("^(?:(?:hey )?max[, ]+)?(?:please )?", RegexOption.IGNORE_CASE)
+        // Android recognition can insert punctuation around the wake word and courtesy phrases.
+        private val preamble = Regex(
+            "^(?:(?:hey[, ]+)?max[,.!? ]+)?(?:please[, ]+)?" +
+                "(?:(?:can|could|will|would) you[, ]+|i (?:want|need) you to )?(?:please[, ]+)?",
+            RegexOption.IGNORE_CASE
+        )
+        private val privateRequest = Regex(
+            "^(?:remember|remind me|recall|save (?:my|that|this)|teach|correct|learn a skill|run skill|" +
+                "(?:update|change) (?:my|the skill)|(?:forget|delete) (?:my|the fact)|what (?:is|s) my|" +
+                "what do you remember|do you remember|tell me my|what did i (?:ask|tell) you to remember)(?: |$)"
+        )
         private val teach = Regex(
             "^(teach (?:max |you )?(?:how to )?(?:prepare |make |create )?|learn (?:a skill called )?|" +
                 "remember how to (?:prepare |make |create )?|" +
@@ -391,11 +401,16 @@ sealed class BrainCommand {
         private val separator = Regex(", *(?:and then |and |then )?| (?:and then|and|then) ", RegexOption.IGNORE_CASE)
         private val run = Regex("^(?:prepare|run|make|generate) (?:the |my )?(?:skill )?", RegexOption.IGNORE_CASE)
         private val remember = Regex(
-            "^(?:remember|save) (?:that )?(?:my )?(.{1,60}?)(?: is | = |: *)(.{1,500})$",
+            "^(?:remember|save)[, ]+(?:that )?(?:my )?(.{1,60}?)(?: is | = |: *)(.{1,500})$",
+            RegexOption.IGNORE_CASE
+        )
+        private val correction = Regex(
+            "^(?:update|change|correct) my (?!skill )(.{1,60}?) to (?!include |show |use |start with )(.{1,500})$",
             RegexOption.IGNORE_CASE
         )
         private val recall = Regex(
-            "^(?:recall (?:my )?|what is my |what['’]s my |what do you remember about (?:my )?)(.{1,60})$",
+            "^(?:recall (?:my )?|what is my |what['’]s my |tell me my |do you remember my |" +
+                "what do you remember about (?:my )?)(.{1,60})$",
             RegexOption.IGNORE_CASE
         )
         private const val INTERVAL = "(\\d{1,6}|one|a|an) (minute|hour|day|week)s?"
@@ -420,12 +435,12 @@ sealed class BrainCommand {
                 "recap", "recap my day", "give me a recap", "give me a task recap", "show my tasks",
                 "recap my tasks", "what have i finished and what s left" -> return Recap()
             }
-            val privateInstruction = q.startsWith("remember ") || q.startsWith("remind me") ||
-                q.startsWith("recall ") || q.startsWith("save my ") || q.startsWith("teach ") ||
-                q.startsWith("correct ") || q.startsWith("learn a skill ") || q.startsWith("run skill ")
+            val privateInstruction = privateRequest.containsMatchIn(q)
             if (sensitive.containsMatchIn(q)) return Clarify
             if (text.length > 1600) return if (privateInstruction) Clarify else null
-            if (!q.startsWith("remember how to ")) remember.matchEntire(text)?.let {
+            val fact = if (q.startsWith("remember how to ")) null
+                else remember.matchEntire(text) ?: correction.matchEntire(text)
+            fact?.let {
                 val (key, value) = it.destructured
                 return if (normalize(key).isEmpty() || value.isBlank()) Clarify else Fact(key.trim(), value.trim())
             }

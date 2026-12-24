@@ -62,6 +62,44 @@ class MaxChatTest {
         assertThrows(IOException::class.java) { request(messages = listOf(turns.last().copy(content = "x".repeat(24001)))) }
     }
 
+    @Test fun localCommandsAreRefusedAtTheTransportBoundaryEvenWithCloudConsent() {
+        for (prompt in listOf(
+            "Hey, Max! Can you remember my review day is Tuesday?",
+            "Could you recall my review day?", "Change my review day to Thursday",
+            "Can you save that I like to walk?", "Run my weekly report", "MAX1-R-O"
+        )) {
+            val messages = listOf(turns.last().copy(content = prompt))
+            assertThrows(IOException::class.java) { request(messages = messages) }
+            assertThrows(IOException::class.java) {
+                request(messages = messages, jpeg = byteArrayOf(-1, -40, -1, -1, -39))
+            }
+        }
+    }
+
+    @Test fun finishingRecognitionWaitsForOneFinalTranscriptAndCancelDiscardsIt() {
+        val output = mutableListOf<String?>()
+        val turn = RecognitionTurn { output.add(it) }
+        assertFalse(turn.finalizing)
+        assertTrue(turn.beginFinal())
+        assertTrue(turn.finalizing)
+        assertFalse(turn.beginFinal())
+        assertTrue(output.isEmpty())
+        turn.complete("Remember my review day is Friday")
+        turn.complete(null)
+        assertFalse(turn.beginFinal())
+        assertEquals(listOf("Remember my review day is Friday"), output)
+
+        val cancelled = RecognitionTurn { output.add(it) }
+        assertTrue(cancelled.beginFinal())
+        cancelled.cancel()
+        cancelled.complete("Too late")
+        val silent = RecognitionTurn { output.add(it) }
+        assertTrue(silent.beginFinal())
+        silent.complete(null)
+        silent.complete("Also too late")
+        assertEquals(listOf("Remember my review day is Friday", null), output)
+    }
+
     @Test fun jpegBoundAndEnvelopeMatchTheMaxServer() {
         val jpeg = byteArrayOf(-1, -40, -1, -1, -39)
         val bytes = Buffer()

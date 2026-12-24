@@ -43,12 +43,17 @@ struct ThoughtsView: View {
         _captureRequested = captureRequested
     }
 
+    #if os(watchOS)
+    @State private var showRequests = false
+    #endif
     @State private var showBrain = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Your Space").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 #if os(watchOS)
+                Button("Mac requests") { showRequests = true }
+                    .sheet(isPresented: $showRequests) { NavigationStack { WatchMacRequestView() } }
                 Button("Max Brain") { showBrain = true }
                     .sheet(isPresented: $showBrain) { BrainPeerView(localInputs: { try store.brainInputs(owner: $0) }) }
                 #endif

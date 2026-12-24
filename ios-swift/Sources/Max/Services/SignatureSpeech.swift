@@ -73,10 +73,13 @@ final class SignatureAudioPlayer {
     private var monitoringInput = false
     private let onLevel: @MainActor (CGFloat) -> Void
     private let onInterruption: (@MainActor () -> Void)?
+    private let reuseIslandSession: Bool
 
-    init(onLevel: @escaping @MainActor (CGFloat) -> Void, onInterruption: (@MainActor () -> Void)? = nil) {
+    init(onLevel: @escaping @MainActor (CGFloat) -> Void, onInterruption: (@MainActor () -> Void)? = nil,
+         reuseIslandSession: Bool = false) {
         self.onLevel = onLevel
         self.onInterruption = onInterruption
+        self.reuseIslandSession = reuseIslandSession
     }
 
     private nonisolated static func rms(_ buffer: AVAudioPCMBuffer) -> Float {
@@ -89,7 +92,7 @@ final class SignatureAudioPlayer {
 
     private func start() throws {
         let session = AVAudioSession.sharedInstance()
-        if onInterruption != nil, AVAudioApplication.shared.recordPermission == .granted {
+        if !reuseIslandSession, onInterruption != nil, AVAudioApplication.shared.recordPermission == .granted {
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
             try session.setActive(true)
             let input = engine.inputNode
@@ -114,7 +117,7 @@ final class SignatureAudioPlayer {
                 monitoringInput = true
             }
         }
-        if !monitoringInput {
+        if !monitoringInput && !reuseIslandSession {
             try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             try session.setActive(true)
         }

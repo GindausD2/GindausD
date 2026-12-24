@@ -74,6 +74,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun finishListening() {
+        if (status.value != ConversationState.LISTENING) return
+        status.value = ConversationState.THINKING
+        voice.stopListening()
+    }
+
     fun listen() {
         if (status.value != ConversationState.IDLE || !active()) return
         if (draft.value.isNotBlank() || image.value != null || loadingPhoto?.isActive == true) {
@@ -81,16 +87,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val id = ++generation
-        status.value = ConversationState.LISTENING
+        // Keep Finish hidden until a recognizer can actually receive it.
+        status.value = ConversationState.THINKING
         turn = viewModelScope.launch {
             try {
                 val options = storage.loadSettings()
-                if (!active()) return@launch
+                if (id != generation) return@launch
+                if (!active()) {
+                    status.value = ConversationState.IDLE
+                    return@launch
+                }
                 if (!options.allowNetworkRecognition && !voice.hasOnDeviceRecognition()) {
                     notice.value = "Offline speech is unavailable. Type, or allow Android speech services in Settings."
                     status.value = ConversationState.IDLE
                     return@launch
                 }
+                status.value = ConversationState.LISTENING
                 voice.startListening(options.allowNetworkRecognition) { result ->
                     if (id != generation) return@startListening
                     status.value = ConversationState.IDLE

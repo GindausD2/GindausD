@@ -97,6 +97,9 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var inputTapInstalled = false
+    // Only an explicit Island turn can retain this session between input and
+    // output. The microphone tap and engine still stop at each utterance.
+    private var hasIslandAudioSession = false
     private var silenceTask: Task<Void, Never>?
     private var lastSound: ContinuousClock.Instant?
     private var recognitionID = UUID()
@@ -123,6 +126,15 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
     private override init() {
         super.init()
         speechSynthesizer.delegate = self
+        // Don't move a private reply to the loudspeaker or reopen a different
+        // microphone after the user removes a headset.
+        NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] note in
+                guard self?.hasIslandAudioSession == true,
+                      let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+                IslandVoiceTurn.shared.interrupt()
+            }.store(in: &interruptionSubscriptions)
         NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .merge(with: NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification))
             .receive(on: DispatchQueue.main).sink { [weak self] note in
@@ -157,6 +169,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
     }
 
     func startRecording(localOnly: Bool, island: Bool = false) async throws {
+        if !island && hasIslandAudioSession { IslandVoiceTurn.shared.cancel() }
         stopSpeaking()
         stopRecording()
         transcriptionNotice = nil
@@ -184,8 +197,15 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
         lastSound = nil
         recognitionFinish = SpeechRecognitionFinish()
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker])
-        try session.setActive(true)
+        if !hasIslandAudioSession {
+            if island {
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            } else {
+                try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker])
+            }
+            try session.setActive(true)
+            hasIslandAudioSession = island
+        }
         let thisRecognition = UUID(); recognitionID = thisRecognition
         let request: SFSpeechAudioBufferRecognitionRequest?
         if let recognizer, recognizer.isAvailable, !localOnly || recognizer.supportsOnDeviceRecognition {
@@ -286,7 +306,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
         audioEngine.stop()
         if inputTapInstalled { audioEngine.inputNode.removeTap(onBus: 0); inputTapInstalled = false }
         let audio = audioCapture?.finish()
-        try? AVAudioSession.sharedInstance().setActive(false)
+        if !hasIslandAudioSession { try? AVAudioSession.sharedInstance().setActive(false) }
         recognitionRequest?.endAudio()
         isRecording = false
         inputLevel = 0
@@ -380,13 +400,26 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
         recognitionRequest = nil
         isRecording = false
         inputLevel = 0
-        try? AVAudioSession.sharedInstance().setActive(false)
+        if !hasIslandAudioSession { try? AVAudioSession.sharedInstance().setActive(false) }
+    }
+
+    func noteIslandPlaybackTimeout() {
+        playbackNotice = "Voice timed out. You can still read the reply."
+    }
+
+    func endIslandAudio() {
+        guard hasIslandAudioSession else { return }
+        stopRecording()
+        stopSpeaking()
+        hasIslandAudioSession = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
     // MARK: - Speech Synthesis
 
     func speak(_ text: String, preferredVoice: String = "female", island: Bool = false,
                onSpokenInterruption: (@MainActor () -> Void)? = nil) {
+        if !island && hasIslandAudioSession { IslandVoiceTurn.shared.cancel() }
         stopSpeaking()
 
         let clean = ReplyText.speech(text)
@@ -466,7 +499,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
                     let player = SignatureAudioPlayer(onLevel: { [weak self] level in
                         guard let self, self.playbackID == attempt else { return }
                         self.outputLevel = self.outputLevel * 0.35 + level * 0.65
-                    }, onInterruption: onSpokenInterruption)
+                    }, onInterruption: onSpokenInterruption, reuseIslandSession: self.hasIslandAudioSession)
                     self.signaturePlayer = player
                     request.timeoutInterval = 120
                     try await SignatureSpeech.receive(request) { data in
@@ -532,9 +565,11 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
     }
 
     private func playCloudAudio(_ data: Data, attempt: UUID) throws {
-        let audioSession = AVAudioSession.sharedInstance()
-        try audioSession.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try audioSession.setActive(true)
+        if !hasIslandAudioSession {
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try audioSession.setActive(true)
+        }
         let player = try AVAudioPlayer(data: data)
         player.delegate = self
         player.isMeteringEnabled = true
@@ -568,6 +603,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
     }
 
     func readTextOnDevice(_ text: String, preferredVoice: String) {
+        if hasIslandAudioSession { IslandVoiceTurn.shared.cancel() }
         stopSpeaking()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         playbackNotice = "Using iPhone voice"
@@ -575,10 +611,11 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
     }
 
     private func speakOnDevice(_ clean: String, preferredVoice: String) {
-
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? session.setActive(true)
+        if !hasIslandAudioSession {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try? session.setActive(true)
+        }
 
         let utterance = AVSpeechUtterance(string: clean)
 
@@ -624,7 +661,9 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
         isSpeaking = false
-        if !isRecording { try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation]) }
+        if !isRecording && !hasIslandAudioSession {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
     }
 }
 

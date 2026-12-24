@@ -1,7 +1,7 @@
 name: Verify Max Android
 on:
   push:
-    branches: ['codex/max-brain-android']
+    branches: ['codex/max-conversation-devices', 'codex/max-brain-android']
     paths: ['android-kotlin/**', '.github/workflows/max-android.yml']
   workflow_dispatch:
 permissions:

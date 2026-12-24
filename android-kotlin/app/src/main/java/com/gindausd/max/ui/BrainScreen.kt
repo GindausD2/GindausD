@@ -102,7 +102,7 @@ private fun startPage(data: BrainData, raw: String?): Pair<Page, String?> {
         is BrainCommand.Remind -> Page.Task(null, request.title, now + request.delayMs) to null
         is BrainCommand.Recall -> Page.Recall(request.key) to null
         is BrainCommand.Recap -> Page.Recap(request.step) to null
-        BrainCommand.Clarify -> home to "Choose a name and the exact steps you want Max to remember."
+        BrainCommand.Clarify -> home to "Try “Remember my review day is Friday” or open a saved item to edit it."
         else -> home to null
     }
 }
