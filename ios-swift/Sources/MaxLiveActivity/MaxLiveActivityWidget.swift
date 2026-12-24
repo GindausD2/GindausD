@@ -300,6 +300,7 @@ struct IslandPresentation: View {
     let state: MaxAttr.ContentState
     let stale: Bool
     let lockScreen: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -313,7 +314,7 @@ struct IslandPresentation: View {
         }
         .padding(.leading, lockScreen ? 8 : 4)
         .padding(.trailing, lockScreen ? 18 : 14)
-        .padding(.bottom, 12)
+        .padding(.bottom, typeSize.isAccessibilitySize ? 6 : 12)
         .background(Color.black)
     }
 }
@@ -406,7 +407,7 @@ private struct IslandDetails: View {
         // Allow two lines above a highlighted time at accessibility sizes.
         // At the largest sizes give the entire width to the transcript.
         let wraps = secondary.isEmpty || (highlight && typeSize.isAccessibilitySize)
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: typeSize.isAccessibilitySize ? 1 : 3) {
             Text(title)
                 .font(highlight && typeSize > .accessibility1 ? .subheadline.bold() : .headline.bold())
                 .lineLimit(wraps ? 2 : 1)
