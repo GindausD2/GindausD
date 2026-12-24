@@ -79,7 +79,9 @@ capture() {
 }
 sleep 3
 capture System-Initial
-sleep 17
+sleep 7
+capture System-Compact
+sleep 10
 capture System-Settled
 if ! "${build[@]}" -scheme MaxIslandScreenshots -only-testing:MaxIslandSurfaceTests \
     -resultBundlePath build/Surfaces.xcresult test; then

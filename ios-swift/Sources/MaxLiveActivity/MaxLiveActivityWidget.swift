@@ -115,10 +115,41 @@ private struct SystemIslandWidth<Content: View>: View {
 }
 #endif
 
+/// Resizing the SwiftUI frame alone left a gray placeholder on SpringBoard.
+/// Keep the full-resolution catalog artwork for the app, and give WidgetKit
+/// a small, decoded, transparent copy of that same artwork for every region.
+struct IslandLogo: View {
+    let width: CGFloat
+    static let artwork: UIImage? = {
+        guard let source = UIImage(named: "MaxLogo") else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        let size = CGSize(width: 22, height: 22 * MaxLogoView.aspectRatio)
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            renderer.cgContext.interpolationQuality = .high
+            source.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }()
+
+    var body: some View {
+        Group {
+            if let artwork = Self.artwork {
+                Image(uiImage: artwork).renderingMode(.original).resizable().scaledToFit()
+            } else {
+                MaxLogoView(width: width)
+            }
+        }
+        .frame(width: width, height: width * MaxLogoView.aspectRatio)
+        .unredacted()
+        .accessibilityLabel("Max")
+    }
+}
+
 struct IslandMinimal: View {
     let limited: Bool
     var body: some View {
-        MaxLogoView(width: limited ? 17 : 20)
+        IslandLogo(width: limited ? 17 : 20)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Max")
     }
@@ -220,7 +251,7 @@ private struct IslandBrand: View {
             } else if let url = state.additionalReplyURL {
                 Link(destination: url) {
                     HStack(spacing: 4) {
-                        MaxLogoView(width: 22)
+                        IslandLogo(width: 22)
                         Text("Read").lineLimit(1).font(.caption.weight(.semibold)).foregroundStyle(glacier)
                     }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.accessibilityLabel("Read Max’s reply")
@@ -235,7 +266,7 @@ private struct IslandBrand: View {
     }
 
     private var mark: some View {
-        MaxLogoView(width: 22)
+        IslandLogo(width: 22)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
@@ -372,18 +403,18 @@ private struct IslandDetails: View {
 
     private func lines(_ title: String, detail: String? = nil, highlight: Bool = false) -> some View {
         let secondary = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        // At the first accessibility size, allow the request to wrap above
-        // its time. At larger sizes give the full width to the transcript.
-        let wraps = secondary.isEmpty || (highlight && typeSize == .accessibility1)
+        // Allow two lines above a highlighted time at accessibility sizes.
+        // At the largest sizes give the entire width to the transcript.
+        let wraps = secondary.isEmpty || (highlight && typeSize.isAccessibilitySize)
         return VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.headline.weight(.bold))
+                .font(highlight && typeSize > .accessibility1 ? .subheadline.bold() : .headline.bold())
                 .lineLimit(wraps ? 2 : 1)
                 .minimumScaleFactor(0.88)
                 .truncationMode(state.phase == .listening && !wraps && state.toolCard == nil ? .head : .tail)
                 .contentTransition(reduceMotion ? .identity : .opacity)
             if !secondary.isEmpty {
-                Text(secondary).font(.subheadline)
+                Text(secondary).font(typeSize > .accessibility1 ? .footnote : .subheadline)
                     .foregroundStyle(highlight ? glacier : secondaryInk)
                     .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
             }
@@ -578,8 +609,8 @@ private struct DirectionsPreview: View {
                         // bottom strip where MapKit places its attribution.
                         ZStack {
                             LinearGradient(stops: [.init(color: .clear, location: 0),
-                                .init(color: .black, location: 0.19),
-                                .init(color: .black, location: 0.94),
+                                .init(color: .black, location: 0.22),
+                                .init(color: .black, location: 0.93),
                                 .init(color: .clear, location: 1)],
                                 startPoint: .leading, endPoint: .trailing)
                                 .mask {
@@ -590,6 +621,17 @@ private struct DirectionsPreview: View {
                             LinearGradient(stops: [.init(color: .clear, location: 0.49),
                                 .init(color: .black, location: 0.71)],
                                 startPoint: .top, endPoint: .bottom)
+                                .mask {
+                                    LinearGradient(stops: [.init(color: .clear, location: 0),
+                                        .init(color: .black, location: 0.04),
+                                        .init(color: .black, location: 0.96),
+                                        .init(color: .clear, location: 1)],
+                                        startPoint: .leading, endPoint: .trailing)
+                                }
+                        }
+                        .mask {
+                            LinearGradient(stops: [.init(color: .black, location: 0.95),
+                                .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
                         }
                     }
                     .accessibilityHidden(true)
@@ -609,7 +651,8 @@ private struct DirectionsPreview: View {
     }
 
     private var preview: UIImage? {
-        if let url = card.navigationImageURL, let image = UIImage(contentsOfFile: url.path) { return image }
+        if let url = card.navigationImageURL, let data = try? Data(contentsOf: url),
+           let image = UIImage(data: data, scale: 3) { return image }
         #if MAX_ISLAND_SNAPSHOT_TESTS
         if let id = card.navigationPreview {
             let url = URL.cachesDirectory.appendingPathComponent("MaxIslandTest-\(id.uuidString).jpg")

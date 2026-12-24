@@ -48,6 +48,9 @@ final class IslandSnapshotTests: XCTestCase {
 
     func testVoiceAndActions() throws {
         XCTAssertNotNil(UIImage(named: "MaxLogo"), "Shared logo missing from the test host")
+        let logo = try XCTUnwrap(IslandLogo.artwork?.cgImage)
+        XCTAssertLessThanOrEqual(logo.width, 66)
+        XCTAssertLessThanOrEqual(logo.height, 37)
         let ready = State(phase: .idle, snippet: "")
         try capture("Ready", ready)
         var mac = ready
