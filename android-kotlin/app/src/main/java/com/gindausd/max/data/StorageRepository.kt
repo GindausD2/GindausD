@@ -120,10 +120,20 @@ class StorageRepository private constructor(private val app: Context, val owner:
     }
     suspend fun saveSettings(settings: AppSettings) = update("settings", AppSettings()) { settings }
     suspend fun loadSettings() = load("settings", AppSettings())
-    suspend fun saveConversation(conversation: Conversation) =
-        update("conversations", emptyList<Conversation>()) { list ->
-            listOf(conversation) + list.filterNot { it.id == conversation.id }
+    // One commit prevents a stopped or duplicated tap from archiving a chat twice.
+    suspend fun archiveCurrentChat() = withContext(Dispatchers.IO) {
+        app.dataStore.edit { prefs ->
+            val messages = prefs.read("messages", emptyList<Message>())
+            if (messages.isEmpty()) return@edit
+            val item = Conversation(java.util.UUID.randomUUID().toString(),
+                messages.first().content.take(50), messages, messages.first().timestamp)
+            val prior = prefs.read("conversations", emptyList<Conversation>())
+            prefs.save("conversations", listOf(item) + prior)
+            prefs.remove(key("messages"))
+            checkSession()
         }
+        Unit
+    }
     suspend fun loadConversations() = load("conversations", emptyList<Conversation>())
     suspend fun deleteConversation(id: String) =
         update("conversations", emptyList<Conversation>()) { list -> list.filterNot { it.id == id } }

@@ -48,6 +48,13 @@ class PersistenceTest {
             val first = auth.owner()
             demos.add(first)
             val store = StorageRepository.getInstance(context)
+            val turn = com.gindausd.max.Message("synthetic-message", "user", "Archive this test chat")
+            store.saveMessages(listOf(turn))
+            coroutineScope { List(3) { async(Dispatchers.IO) { store.archiveCurrentChat() } }.awaitAll() }
+            assertTrue(store.loadMessages().isEmpty())
+            assertEquals(listOf(turn), store.loadConversations().single().messages)
+            store.clearHistory()
+            assertTrue(store.loadConversations().isEmpty())
             val now = System.currentTimeMillis()
             val marker = "synthetic-" + UUID.randomUUID()
             val plan = SkillPlan("Weekly report", listOf(BrainStep.FACTS))

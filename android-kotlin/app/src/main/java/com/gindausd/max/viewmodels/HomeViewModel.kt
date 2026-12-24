@@ -229,17 +229,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         turn = viewModelScope.launch {
             try {
                 restore?.join()
-                val current = messages.value
-                if (current.isNotEmpty()) {
-                    storage.saveConversation(Conversation(UUID.randomUUID().toString(),
-                        current.first().content.take(50), current, current.first().timestamp))
-                    storage.saveMessages(emptyList())
-                }
+                storage.archiveCurrentChat()
+                if (generation != id || !active()) return@launch
                 transcript.value = emptyList()
                 draft.value = ""
                 image.value = null
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { notice.value = "Couldn’t save your current conversation." }
+            finally {
+                if (generation == id) status.value = ConversationState.IDLE
+            }
         }
     }
 

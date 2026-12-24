@@ -31,7 +31,7 @@ class ToolsService private constructor() {
             "recall_facts" -> handleRecallFacts(context)
             "recall_places" -> handleRecallFacts(context)
             "schedule_reminder" -> handleScheduleReminder(context, input)
-            "read_news" -> handleReadNews(context)
+            "read_news" -> handleReadNews()
             "book_flight" -> handleBookFlight(context, input)
             "book_uber" -> handleBookUber(context, input)
             "compose_email" -> handleComposeEmail(context, input)
@@ -101,7 +101,7 @@ class ToolsService private constructor() {
         return "Reminder saved. Android may delay the notification."
     }
 
-    private fun handleReadNews(context: Context): String {
+    private fun handleReadNews(): String {
         return runBlocking {
             withContext(Dispatchers.IO) {
                 try {

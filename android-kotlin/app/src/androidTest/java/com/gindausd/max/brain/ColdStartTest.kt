@@ -44,6 +44,8 @@ class ColdStartTest {
             await(hasText("My tasks") or hasText("Skip"))
             if (ui.onAllNodesWithText("Skip").fetchSemanticsNodes().isNotEmpty())
                 ui.onNodeWithText("Skip").performClick()
+            await(hasContentDescription("New chat")).performClick()
+            await(hasContentDescription("Talk to Max"))
             send("Teach my weekly report to include open tasks and completed tasks.")
             approve("Approve and save skill")
             check(stamp.edit().putString("owner", auth.owner()).commit())

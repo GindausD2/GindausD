@@ -18,6 +18,7 @@
     <application
         android:name=".MaxApplication"
         android:allowBackup="false"
+        android:fullBackupContent="false"
         android:dataExtractionRules="@xml/private_data_rules"
         android:usesCleartextTraffic="false"
         android:icon="@mipmap/ic_launcher"

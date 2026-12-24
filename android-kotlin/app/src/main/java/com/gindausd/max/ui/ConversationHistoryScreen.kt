@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,7 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -84,7 +85,13 @@ fun ConversationHistoryScreen(onNavigateBack: () -> Unit) {
     var selectedConversation by remember { mutableStateOf<Conversation?>(null) }
 
     LaunchedEffect(Unit) {
-        conversations = withContext(Dispatchers.IO) { storageRepo.loadConversations() }
+        try { conversations = storageRepo.loadConversations() }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) {
+            android.widget.Toast.makeText(context, "Couldn’t open this profile’s chat history.",
+                android.widget.Toast.LENGTH_SHORT).show()
+            onNavigateBack()
+        }
     }
 
     val filtered = if (searchQuery.isBlank()) {
@@ -101,7 +108,7 @@ fun ConversationHistoryScreen(onNavigateBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BackgroundDark)
+            .background(BackgroundDark).safeDrawingPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top bar
@@ -164,7 +171,7 @@ fun ConversationHistoryScreen(onNavigateBack: () -> Unit) {
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            imageVector = Icons.Default.Chat,
+                            imageVector = Icons.AutoMirrored.Filled.Chat,
                             contentDescription = null,
                             tint = Color(0xFF284159),
                             modifier = Modifier.size(48.dp)
@@ -283,7 +290,7 @@ private fun ConversationRow(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Default.Chat,
+                imageVector = Icons.AutoMirrored.Filled.Chat,
                 contentDescription = null,
                 tint = OrangePrimary,
                 modifier = Modifier.size(22.dp)
@@ -366,7 +373,6 @@ private fun ConversationReplayDialog(
 }
 
 private fun groupConversationsByTime(conversations: List<Conversation>): List<Pair<String, List<Conversation>>> {
-    val now = Calendar.getInstance()
     val todayStart = Calendar.getInstance().apply {
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
     }.timeInMillis

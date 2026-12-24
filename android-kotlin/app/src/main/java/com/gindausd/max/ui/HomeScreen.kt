@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -172,7 +173,7 @@ fun HomeScreen(
                     } },
                     trailingIcon = {
                         if (draft.isNotBlank() || image != null)
-                            IconButton(onClick = { send() }, enabled = idle) { Icon(Icons.Default.Send, "Send", tint = tint) }
+                            IconButton(onClick = { send() }, enabled = idle) { Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = tint) }
                     }
                 )
                 Spacer(Modifier.width(8.dp))

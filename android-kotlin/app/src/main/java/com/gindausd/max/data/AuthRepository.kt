@@ -27,7 +27,7 @@ internal data class Session(
     val access: String = "", val refresh: String = "", val expires: Long = 0
 )
 
-class AuthRepository private constructor(private val context: Context) {
+class AuthRepository private constructor(private val context: android.app.Application) {
     private val vault = context.getSharedPreferences("max_session_v2", Context.MODE_PRIVATE)
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(20, TimeUnit.SECONDS).build()
@@ -190,7 +190,7 @@ class AuthRepository private constructor(private val context: Context) {
         private const val TRIAL = 3 * DAY
         @Volatile private var instance: AuthRepository? = null
         fun getInstance(context: Context): AuthRepository = instance ?: synchronized(this) {
-            instance ?: AuthRepository(context.applicationContext).also { instance = it }
+            instance ?: AuthRepository(context.applicationContext as android.app.Application).also { instance = it }
         }
     }
 }
