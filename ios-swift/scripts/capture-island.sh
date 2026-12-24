@@ -22,7 +22,7 @@ for runtime in inventory["runtimes"]:
             duo_preference = 0 if sys.argv[1] != "duo" or rid.endswith("-27-1") else 1
             options.append((duo_preference, names.index(name), tuple(-int(n) for n in runtime["version"].split(".")), rid, kind))
 if options:
-    print(*min(options)[2:])
+    print(*min(options)[-2:])
 ' "$profile")
 if [[ -z "$choice" ]]; then
   if [[ "$profile" == duo ]]; then
@@ -33,6 +33,9 @@ if [[ -z "$choice" ]]; then
   exit 1
 fi
 read -r runtime device <<<"$choice"
+[[ "$runtime" == com.apple.CoreSimulator.SimRuntime.iOS-* &&
+   "$device" == com.apple.CoreSimulator.SimDeviceType.iPhone* &&
+   "$device" != *" "* ]] || { echo "::error::Invalid simulator selection."; exit 1; }
 echo "$profile $runtime $device" | tee "$out/runtime.txt"
 udid=$(xcrun simctl create "MaxIslandTest-$profile-$$" "$device" "$runtime")
 cleanup() {
