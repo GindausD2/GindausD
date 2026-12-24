@@ -304,18 +304,16 @@ final class ClaudeService: ReplyStreaming {
             ),
             ToolDefinition(
                 name: "recall_places",
-                description: "Retrieve the chronological log of places the user has navigated to, including who they met and any context (e.g. 'dinner', 'job interview'). Use when the user asks about past trips, visits, or who they met somewhere.",
+                description: "Retrieve saved places. A saved place does not establish that the user visited it or met anyone.",
                 inputSchema: InputSchema(type: "object", properties: [:], required: [])
             ),
             ToolDefinition(
                 name: "get_directions",
-                description: "Open Apple Maps with directions to a destination. Also auto-saves the visit to the user's place memory.",
+                description: "Preview a requested destination in Apple Maps. The user must tap to open directions. No visit is recorded.",
                 inputSchema: InputSchema(
                     type: "object",
                     properties: [
-                        "destination": PropertyDefinition(type: "string", description: "Destination address, place name, or search query (e.g. 'nearest café', 'Heathrow Airport', '10 Downing Street')"),
-                        "person":      PropertyDefinition(type: "string", description: "Optional — the person the user is meeting at this destination"),
-                        "note":        PropertyDefinition(type: "string", description: "Optional — reason or context for the visit (e.g. 'dinner', 'job interview', 'gym')")
+                        "destination": PropertyDefinition(type: "string", description: "Destination address, place name, or search query")
                     ],
                     required: ["destination"]
                 )

@@ -2,11 +2,16 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 import UIKit
+#if MAX_ISLAND_SNAPSHOT_TESTS
+@testable import Max
+#endif
 
 typealias MaxAttr = MaxActivityAttributes
+private typealias IslandState = MaxAttr.ContentState
+private let glacier = Color(red: 188.0 / 255, green: 239.0 / 255, blue: 1)
+private let secondaryInk = Color(white: 0.76)
 
-private let glacier = Color(red: 0.57, green: 0.81, blue: 0.93)
-
+#if !MAX_ISLAND_SNAPSHOT_TESTS
 @main
 struct MaxLiveActivityBundle: WidgetBundle {
     var body: some Widget { MaxLiveActivityWidget() }
@@ -15,68 +20,48 @@ struct MaxLiveActivityBundle: WidgetBundle {
 struct MaxLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: MaxAttr.self) { context in
-            VStack(alignment: .leading, spacing: 10) {
-                IslandHeader(state: context.state)
-                IslandDetails(state: context.state, showCameraPreview: false, stale: context.isStale)
-            }
-            .padding(14)
-            .activityBackgroundTint(.black)
-            .activitySystemActionForegroundColor(.white)
-            .widgetURL(URL(string: context.state.camera == nil ? "maxapp://listen?source=island" : "maxapp://camera"))
+            IslandPresentation(state: context.state, stale: context.isStale, lockScreen: true)
+                .activityBackgroundTint(.black)
+                .activitySystemActionForegroundColor(glacier)
+                .widgetURL(context.state.islandURL(stale: context.isStale))
         } dynamicIsland: { context in
+            // Let the system allocate the camera gap. The bottom region is the
+            // only one that spans the full width below the sensors.
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    IslandHeader(state: context.state, expanded: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    IslandBrand(state: context.state, stale: context.isStale)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if context.state.activeVoice && !context.isStale {
-                        HStack(spacing: 5) {
-                            Circle().fill(.mint).frame(width: 6, height: 6).accessibilityHidden(true)
-                            Text("LIVE").font(.caption.weight(.bold)).foregroundStyle(.white)
-                        }.frame(minHeight: 44).accessibilityLabel("Max live")
-                    } else if context.state.toolCard?.kind == .mac ||
-                        (context.state.isStandby && !context.isStale && MaxAttr.ContentState.recentMac(context.state.macLastActive, at: .now)) {
-                        Text("Ready").font(.caption.weight(.semibold)).foregroundStyle(glacier)
-                    } else if context.state.toolCard?.recap != nil {
-                        Text("Your day").font(.caption).foregroundStyle(.white.opacity(0.8))
-                    } else {
-                        IslandVoiceIndicator(state: context.state).frame(minHeight: 44)
-                            .accessibilityHidden(true)
-                    }
+                    IslandStatus(state: context.state, stale: context.isStale)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    IslandDetails(state: context.state, stale: context.isStale)
+                    IslandDetails(state: context.state, stale: context.isStale, lockScreen: false)
                         .padding(.horizontal, 6)
                 }
             } compactLeading: {
                 IslandWidth { limited in
-                    ZStack { IslandLogo(width: limited ? 17 : 25) }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Max")
+                    IslandCompact(state: context.state, leading: true, limited: limited, stale: context.isStale)
                 }
             } compactTrailing: {
                 IslandWidth { limited in
-                    IslandVoiceIndicator(state: context.state, limitedWidth: limited)
+                    IslandCompact(state: context.state, leading: false, limited: limited, stale: context.isStale)
                 }
             } minimal: {
                 IslandWidth { limited in
-                    ZStack { IslandLogo(width: limited ? 18 : 22) }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text("Max, " + context.state.islandLabel))
+                    IslandMinimal(limited: limited)
+                        .accessibilityLabel(context.isStale ? "Max, update needed" : "Max, " + context.state.islandLabel)
                 }
             }
-            .keylineTint(glacier)
-            .widgetURL(URL(string: context.state.camera == nil ? "maxapp://listen?source=island" : "maxapp://camera"))
+            .widgetURL(context.state.islandURL(stale: context.isStale))
         }
         .supplementalActivityFamilies([.small])
     }
 }
+#endif
 
 private struct IslandWidth<Content: View>: View {
-    @ViewBuilder let content: (Bool) -> Content
-
-    var body: some View {
+    let content: (Bool) -> Content
+    @ViewBuilder var body: some View {
         #if MAX_IOS_27_SDK
         if #available(iOS 27.0, *) {
             SystemIslandWidth(content: content)
@@ -94,361 +79,490 @@ private struct IslandWidth<Content: View>: View {
 private struct SystemIslandWidth<Content: View>: View {
     @Environment(\.isDynamicIslandLimitedInWidth) private var limited
     let content: (Bool) -> Content
-
     var body: some View { content(limited) }
 }
 #endif
 
-private struct IslandLogo: View {
-    let width: CGFloat
+struct IslandMinimal: View {
+    let limited: Bool
     var body: some View {
-        MaxLogoView(width: width)
-            .accessibilityHidden(true)
+        MaxLogoView(width: limited ? 17 : 20)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Max")
     }
 }
 
-private struct IslandVoiceIndicator: View {
+struct IslandCompact: View {
     let state: MaxAttr.ContentState
-    var limitedWidth = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let leading: Bool
+    let limited: Bool
+    let stale: Bool
 
     var body: some View {
+        // Separate small glyphs stay upright when iOS arranges them vertically
+        // on the Duo outer display. Don't reserve a phantom text column.
         Group {
-            if state.phase == .listening, state.thought == nil, state.camera == nil,
-               !reduceMotion, (state.audioLevel ?? 0) > 0 {
-                let level = CGFloat(min(10, state.audioLevel ?? 0)) / 10
-                let center = limitedWidth ? 1 : 2
-                HStack(spacing: limitedWidth ? 1 : 2) {
-                    ForEach(0..<(center * 2 + 1), id: \.self) { bar in
-                        let height = CGFloat(center + 1 - abs(center - bar)) * 4
-                        Capsule().frame(width: 2, height: 2 + level * height)
-                    }
-                }
-                .frame(height: 15)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: state.audioLevel)
+            if leading {
+                IslandMinimal(limited: limited)
+            } else if stale {
+                Image(systemName: "clock").font(.caption2)
+            } else if state.camera != nil || state.thought != nil ||
+                        (!state.activeVoice && (state.hasCard || state.showsNudge || state.phase == .interrupted)) {
+                Image(systemName: state.islandSymbol).font(.system(size: limited ? 11 : 13, weight: .medium))
             } else {
-                Image(systemName: state.islandSymbol)
-                    .font(.system(size: limitedWidth ? 10 : 12, weight: .medium))
+                VoiceMark(state: state, compact: true, limited: limited)
             }
         }
         .foregroundStyle(glacier)
+        .frame(width: limited ? 20 : 26, height: limited ? 18 : 22)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(state.islandLabel))
+        .accessibilityLabel(leading ? "Max" : (stale ? "Update needed" : state.islandLabel))
     }
 }
 
-private struct StopMaxVoiceButton: View {
-    var body: some View {
-        Button(intent: EndMaxVoiceIntent()) {
-            Text("Stop").font(.caption.weight(.semibold))
-                .padding(.horizontal, 10).frame(minWidth: 44, minHeight: 44)
-                .background(.white.opacity(0.12), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("End Max conversation")
-    }
-}
-
-private struct IslandHeader: View {
-    let state: MaxAttr.ContentState
-    var expanded = false
+private struct VoiceMark: View {
+    let state: IslandState
+    var compact = false
+    var limited = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isLuminanceReduced) private var dimmed
 
     var body: some View {
-        HStack(spacing: 8) {
-            if state.camera == nil {
-                Button(intent: ActivateMaxIntent()) {
-                    HStack(spacing: 6) {
-                        IslandLogo(width: expanded ? 30 : 32)
-                        if expanded {
-                            Text("Max").font(.subheadline.weight(.semibold))
-                                .lineLimit(1).foregroundStyle(.white)
-                        }
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(state.isVoiceSession == true ? "Stop Max voice session" : "Activate Max")
+        Group {
+            if state.phase == .thinking {
+                ThinkingMark(compact: compact)
             } else {
-                IslandLogo(width: 30)
-            }
-            if !expanded {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Max").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    Text(state.islandLabel).font(.caption2).foregroundStyle(.white.opacity(0.76))
+                let count = limited ? 5 : 6
+                let width: CGFloat = limited ? 1.8 : compact ? 2.35 : 2.7
+                HStack(spacing: limited ? 1.65 : compact ? 2 : 3.5) {
+                    ForEach(0..<count, id: \.self) { index in
+                        Capsule().frame(width: width, height: height(index))
+                    }
                 }
-                Spacer()
-                IslandVoiceIndicator(state: state)
-                if state.isVoiceSession == true { StopMaxVoiceButton() }
+                .frame(height: compact ? 17 : 28)
+                .animation(reduceMotion || dimmed ? nil : .easeOut(duration: 0.22), value: state.audioLevel)
             }
         }
-        .accessibilityElement(children: .contain)
+        .foregroundStyle(glacier)
+        .accessibilityHidden(true)
+    }
+
+    private func height(_ index: Int) -> CGFloat {
+        let peak: CGFloat = limited ? 13 : compact ? 16 : 26
+        let shape: [CGFloat] = limited ? [0.28, 0.61, 1, 0.64, 0.28]
+            : state.phase == .speaking ? [0.31, 0.8, 0.52, 1, 0.65, 0.32] : [0.26, 0.5, 0.75, 1, 0.72, 0.46]
+        // A static status glyph when no samples are available. Only actual
+        // changes in the measured meter drive motion. No timers in the widget.
+        let active = state.phase == .listening || state.phase == .speaking
+        let level = active ? CGFloat(min(10, state.audioLevel ?? 5)) / 10 : 0
+        let amplitude: CGFloat = !active ? 0.28 : (reduceMotion || dimmed ? 0.58 : 0.18 + level * 0.82)
+        return 3 + (peak - 3) * shape[index] * amplitude
+    }
+}
+
+private struct ThinkingMark: View {
+    var compact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isLuminanceReduced) private var dimmed
+    var body: some View {
+        HStack(spacing: compact ? 2 : 4) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle().fill(glacier).opacity(0.5 + 0.25 * Double(index))
+                    .frame(width: compact ? 4 : 6, height: compact ? 4 : 6)
+                    .transition(reduceMotion || dimmed ? .identity :
+                        .scale(scale: 0.55).combined(with: .opacity)
+                        .animation(.easeOut(duration: 0.23).delay(0.08 * Double(index))))
+            }
+        }.accessibilityHidden(true)
+    }
+}
+
+private struct IslandBrand: View {
+    let state: IslandState
+    let stale: Bool
+
+    var body: some View {
+        Group {
+            if stale || state.camera != nil || state.thought != nil || (state.activeVoice && state.isVoiceSession != true) {
+                mark.accessibilityElement(children: .ignore).accessibilityLabel("Max")
+            } else if state.isVoiceSession == true {
+                Button(intent: EndMaxVoiceIntent()) { mark }
+                    .buttonStyle(.plain).accessibilityLabel("Stop Max conversation")
+            } else {
+                Button(intent: ActivateMaxIntent()) { mark }
+                    .buttonStyle(.plain).accessibilityLabel("Talk to Max")
+            }
+        }
+    }
+
+    private var mark: some View {
+        MaxLogoView(width: 22)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+private struct IslandStatus: View {
+    let state: IslandState
+    let stale: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let status = stale ? "Update needed" : state.islandLabel
+        Text(status)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(glacier)
+            .multilineTextAlignment(.trailing)
+            .lineLimit(2)
+            .minimumScaleFactor(0.84)
+            .frame(minHeight: 44, alignment: .trailing)
+            .contentTransition(reduceMotion ? .identity : .opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: status)
+            .accessibilityLabel(state.activeVoice && state.toolCard != nil && !stale
+                                 ? status + ", " + state.phase.label : status)
+    }
+}
+
+/// Same regions as the system expansion. Only the Lock Screen or a test host
+/// composes its own header row. WidgetKit positions the real Island header.
+struct IslandPresentation: View {
+    let state: MaxAttr.ContentState
+    let stale: Bool
+    let lockScreen: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                IslandBrand(state: state, stale: stale)
+                Spacer(minLength: 0)
+                IslandStatus(state: state, stale: stale)
+            }
+            IslandDetails(state: state, stale: stale, lockScreen: lockScreen)
+                .padding(.leading, 10)
+        }
+        .padding(.leading, lockScreen ? 8 : 4)
+        .padding(.trailing, lockScreen ? 18 : 14)
+        .padding(.bottom, 12)
+        .background(Color.black)
     }
 }
 
 private struct IslandDetails: View {
-    let state: MaxAttr.ContentState
-    var showCameraPreview = true
-    var stale = false
+    let state: IslandState
+    let stale: Bool
+    let lockScreen: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private var connected: Bool {
-        !stale && MaxAttr.ContentState.recentMac(state.macLastActive, at: .now)
+        !stale && IslandState.recentMac(state.macLastActive, at: .now)
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            content.frame(maxWidth: .infinity, alignment: .leading)
-            if showCameraPreview && state.isVoiceSession == true && (state.phase != .listening || state.thought != nil) {
-                StopMaxVoiceButton()
-            } else if let id = state.replyID, state.toolCard?.brainID == nil, state.thought == nil, state.camera == nil,
-                      let url = URL(string: "maxapp://island-reply/\(id.uuidString)") {
-                Link("Read", destination: url).font(.caption.weight(.semibold))
-                    .foregroundStyle(glacier).frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("Read Max’s reply")
-            } else if showCameraPreview && state.showsKeyboard && !connected,
-                      let url = URL(string: "maxapp://type") {
-                Link("Type", destination: url)
-                    .font(.caption.weight(.semibold)).foregroundStyle(glacier)
-                    .frame(minWidth: 44, minHeight: 44).accessibilityLabel("Type to Max")
-            }
-        }
-        .foregroundStyle(.white)
+        content
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .foregroundStyle(.white)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: state.islandLabel)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: stale)
     }
 
     @ViewBuilder private var content: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if let thought = state.thought {
-                thoughtDetails(thought)
-            } else if let camera = state.camera {
-                if showCameraPreview { cameraDetails(camera) }
-            } else if let card = state.toolCard {
-                if let id = card.brainID, let url = URL(string: "maxapp://brain/\(id.uuidString)") {
-                    Link(destination: url) {
-                        HStack {
-                            Text(card.line2).font(.subheadline).lineLimit(2)
-                            Spacer()
-                            Text("Review").font(.caption.bold()).foregroundStyle(glacier)
-                        }.frame(minHeight: 44)
-                    }.accessibilityLabel("Review in Max Brain")
-                } else if let draft = card.draft {
-                    draftDetails(draft)
-                } else if let recap = card.recap {
-                    recapDetails(recap)
-                } else if card.kind == .mac {
-                    Text(connected ? "MacBook connected" : "No recent MacBook check-in")
-                        .font(.subheadline.weight(.semibold)).lineLimit(2)
-                } else if card.kind == .directions {
-                    directions(card)
-                } else {
-                    if let heading = card.taskHeading {
-                        Text(heading).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    }
-                    detail(icon: card.iconName, title: card.line1, subtitle: card.line2)
+        if stale {
+            // Don't leave confirmations, stale times or actionable draft links
+            // on screen when iOS suspended the app before its cleanup task ran.
+            lines("Open Max for an update", detail: nil)
+        } else if let thought = state.thought {
+            thoughtDetails(thought)
+        } else if let camera = state.camera {
+            HStack(spacing: 10) {
+                lines(camera.result ?? (camera.stage == .captured ? "Open Max to identify" : camera.stage.label))
+                if !lockScreen, let url = camera.thumbnailURL, let photo = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: photo).resizable().scaledToFill().frame(width: 52, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 9)).accessibilityHidden(true)
                 }
-                if let id = card.callRequestID, let url = URL(string: "maxapp://call/\(id.uuidString)") {
-                    Link(destination: url) {
-                        Label("Call", systemImage: "phone.fill")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(glacier.opacity(0.2), in: Capsule())
-                    }.foregroundStyle(glacier)
-                }
-                let now = Date()
-                if let end = card.countdownUntil, end > now {
-                    Text(timerInterval: now...end, countsDown: true)
-                        .font(.caption.monospacedDigit()).foregroundStyle(glacier)
-                        .accessibilityLabel("Time remaining")
-                }
-                if let url = card.attributionURL {
-                    Link("Weather data by Apple", destination: url)
-                        .font(.caption2).foregroundStyle(glacier)
-                }
-                if card.kind == .reminder, card.reminderStage != nil {
-                    reminderProgress(stage: card.reminderStage)
-                }
-            } else if let alert = state.emailAlert, !state.activeVoice {
-                detail(icon: "envelope.fill", title: "\(alert.count) unread", subtitle: "Open Max to review")
-            } else if state.showsNudge, let url = URL(string: "maxapp://commitments") {
-                Link(destination: url) {
-                    detail(icon: "envelope.badge", title: "Email follow-up",
-                           subtitle: "\(state.pendingEmails ?? 0) still open · Review")
-                        .frame(minHeight: 44)
-                }
+            }.privacySensitive()
+        } else if let card = state.toolCard, state.phase != .interrupted {
+            task(card)
+        } else if let mail = state.emailAlert, !state.activeVoice {
+            HStack {
+                lines("\(mail.count) unread", detail: "Open Max to review")
+                review("Review", url: URL(string: "maxapp://inbox"), label: "Review inbox in Max")
+            }.privacySensitive()
+        } else if state.showsNudge {
+            HStack {
+                lines("Email follow-up", detail: "\(state.pendingEmails ?? 0) still open")
+                review("Review", url: URL(string: "maxapp://commitments"), label: "Review email commitments")
+            }.privacySensitive()
+        } else {
+            voice
+        }
+    }
+
+    private var voice: some View {
+        let copy = state.voiceLines
+        return HStack(spacing: 8) {
+            if state.isStandby && connected {
+                lines("MacBook connected", detail: "Tap Max to speak")
             } else {
-                if showCameraPreview && !(state.isStandby && connected) {
-                    HStack(spacing: 8) {
-                        if state.phase == .speaking { IslandVoiceIndicator(state: state).accessibilityHidden(true) }
-                        Text(state.phase.label).font(.headline).lineLimit(1)
-                        if state.phase == .listening { IslandVoiceIndicator(state: state).accessibilityHidden(true) }
+                lines(copy.title, detail: copy.detail, highlight: state.phase == .listening)
+                    .privacySensitive(state.hasSnippet)
+            }
+            if state.activeVoice {
+                if state.isVoiceSession == true && state.phase != .listening {
+                    // The waveform doubles as a large, accessible stop target.
+                    Button(intent: EndMaxVoiceIntent()) {
+                        HStack(spacing: 6) {
+                            if !typeSize.isAccessibilitySize { VoiceMark(state: state) }
+                            Text("Stop").font(.caption.weight(.semibold)).foregroundStyle(glacier)
+                        }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Stop Max conversation")
+                } else {
+                    VoiceMark(state: state)
+                }
+            } else if let id = state.replyID {
+                readReply(id)
+            } else if state.showsKeyboard && !connected, let url = URL(string: "maxapp://type") {
+                Link("Type", destination: url)
+                    .font(.subheadline.weight(.medium)).foregroundStyle(glacier)
+                    .frame(minWidth: 44, minHeight: 44).accessibilityLabel("Type to Max")
+            }
+        }
+    }
+
+    private func lines(_ title: String, detail: String? = nil, highlight: Bool = false) -> some View {
+        let secondary = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.headline.weight(.bold))
+                .lineLimit(secondary.isEmpty ? 2 : 1)
+                .minimumScaleFactor(0.88)
+                .truncationMode(state.phase == .listening && state.toolCard == nil ? .head : .tail)
+                .contentTransition(reduceMotion ? .identity : .opacity)
+            if !secondary.isEmpty {
+                Text(secondary).font(.subheadline)
+                    .foregroundStyle(highlight ? glacier : secondaryInk)
+                    .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func readReply(_ id: UUID) -> some View {
+        if let url = URL(string: "maxapp://island-reply/\(id.uuidString)") {
+            Link("Read", destination: url).font(.subheadline.weight(.semibold))
+                .foregroundStyle(glacier).frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Read Max’s reply")
+        }
+    }
+
+    @ViewBuilder private func review(_ text: String, url: URL?, label: String) -> some View {
+        if let url {
+            Link(destination: url) {
+                HStack(spacing: 5) {
+                    if !typeSize.isAccessibilitySize { Text(text).lineLimit(1) }
+                    Image(systemName: "arrow.up.right").imageScale(.small)
+                }
+                .font(.subheadline.bold()).foregroundStyle(.black)
+                .padding(.horizontal, 13).frame(minWidth: 44, minHeight: 30)
+                .background(glacier, in: Capsule())
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityLabel(Text(label)).layoutPriority(1)
+        }
+    }
+
+    @ViewBuilder private func task(_ card: IslandState.ToolCard) -> some View {
+        if let draft = card.draft {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Email draft").font(.headline.bold()).lineLimit(1)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            field("To", ready: draft.recipient)
+                            field("Subject", ready: draft.subject)
+                            field("Body", ready: draft.body)
+                        }.fixedSize(horizontal: true, vertical: false)
+                        Text(draft.complete ? "Ready for review" :
+                             !draft.recipient ? "Need recipient" : !draft.subject ? "Need subject" : "Need body")
+                            .font(.caption).foregroundStyle(secondaryInk).lineLimit(2)
                     }
-                }
-                if state.hasSnippet {
-                    Text(state.snippet).font(.subheadline).lineLimit(2).privacySensitive()
-                } else if state.isStandby && !connected {
-                    Text("Tap Max to speak").font(.caption).foregroundStyle(glacier)
-                }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if draft.complete {
+                    review("Review", url: state.islandURL(stale: false), label: "Review and edit email in Mail")
+                } else if state.activeVoice { VoiceMark(state: state) }
             }
-            if connected && state.isStandby {
-                Text("MacBook connected").font(.subheadline.weight(.medium)).foregroundStyle(glacier)
-                    .lineLimit(1)
+        } else if let recap = card.recap, let url = URL(string: "maxapp://day") {
+            Link(destination: url) {
+                VStack(spacing: 6) {
+                    recapRow(recap.openTitle ?? "Still open", count: recap.open, done: false)
+                    recapRow(recap.doneTitle ?? "Completed", count: recap.done, done: true)
+                }.frame(minHeight: 44)
+            }.privacySensitive()
+        } else if card.kind == .directions {
+            DirectionsPreview(card: card, lockScreen: lockScreen)
+        } else if card.kind == .mac {
+            lines(connected ? "MacBook connected" : "No recent MacBook check-in")
+        } else {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    lines(card.line1.isEmpty ? card.islandStatus : card.line1,
+                          detail: card.line2, highlight: card.awaitingConfirmation == true)
+                    if let url = card.attributionURL, url.scheme == "https" {
+                        Link("Weather data by Apple", destination: url)
+                            .font(.caption2).foregroundStyle(glacier)
+                    }
+                }.privacySensitive()
+                accessory(card)
             }
+        }
+    }
+
+    @ViewBuilder private func accessory(_ card: IslandState.ToolCard) -> some View {
+        if card.brainID != nil || card.callRequestID != nil {
+            review(card.brainID == nil ? "Call" : "Review", url: state.islandURL(stale: false),
+                   label: card.brainID == nil ? "Review call in Max" : "Review in Max Brain")
+        } else if card.awaitingConfirmation == true {
+            if state.activeVoice { VoiceMark(state: state) }
+        } else if card.reminderStage == .setting {
+            ThinkingMark()
+        } else if card.reminderStage == .set || card.kind == .completion {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 28, weight: .medium)).foregroundStyle(glacier)
+                .transition(reduceMotion ? .identity : .scale(scale: 0.9).combined(with: .opacity))
+                .accessibilityHidden(true)
+        } else if let end = card.countdownUntil, end > Date.now {
+            Text(timerInterval: min(Date.now, end)...end, countsDown: true)
+                .font(.headline.monospacedDigit()).foregroundStyle(glacier)
+                .frame(maxWidth: 100).accessibilityLabel("Time remaining")
+        } else if let id = state.replyID {
+            readReply(id)
+        } else {
+            Image(systemName: card.kind == .memory || card.kind == .thought ? "bookmark.fill" : card.iconName)
+                .font(.title3.weight(.medium)).foregroundStyle(glacier).accessibilityHidden(true)
         }
     }
 
     private func field(_ title: LocalizedStringKey, ready: Bool) -> some View {
         HStack(spacing: 3) {
             Image(systemName: ready ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(ready ? Color.mint : Color.gray)
+                .foregroundStyle(ready ? glacier : secondaryInk)
             Text(title).lineLimit(1)
         }.font(.caption).accessibilityElement(children: .combine)
             .accessibilityValue(ready ? "Complete" : "Needed")
     }
 
-    private func draftDetails(_ draft: MaxAttr.ContentState.ToolCard.DraftProgress) -> some View {
-        HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Email draft").font(.subheadline.weight(.semibold))
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 7) {
-                        field("To", ready: draft.recipient)
-                        field("Subject", ready: draft.subject)
-                        field("Body", ready: draft.body)
-                    }.fixedSize(horizontal: true, vertical: false)
-                    Text(draft.complete ? "Ready for review" :
-                         !draft.recipient ? "Need recipient" : !draft.subject ? "Need subject" : "Need body")
-                        .font(.caption).lineLimit(2)
-                }
-            }
-            if draft.complete, let url = URL(string: "maxapp://email-review/\(draft.id.uuidString)") {
-                Spacer(minLength: 0)
-                Link("Review", destination: url).font(.caption.weight(.bold))
-                    .foregroundStyle(.black).padding(.horizontal, 10).frame(minHeight: 44)
-                    .background(glacier, in: Capsule()).accessibilityLabel("Review email in Mail")
-            }
-        }
-    }
-
-    @ViewBuilder private func recapDetails(_ recap: MaxAttr.ContentState.ToolCard.Recap) -> some View {
-        if let url = URL(string: "maxapp://day") {
-            Link(destination: url) {
-                VStack(spacing: 5) {
-                    recapRow(recap.openTitle ?? "Still open", count: recap.open, done: false)
-                    recapRow(recap.doneTitle ?? "Completed", count: recap.done, done: true)
-                }.frame(minHeight: 44)
-            }.privacySensitive()
-        }
-    }
-
     private func recapRow(_ text: String, count: Int, done: Bool) -> some View {
         HStack(spacing: 6) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(done ? Color.mint : glacier).accessibilityHidden(true)
+                .foregroundStyle(glacier).accessibilityHidden(true)
             Text(text).font(.subheadline.weight(.medium)).lineLimit(1)
             Spacer(minLength: 2)
             Text(done ? "\(count) done" : "\(count) open").font(.caption)
-                .foregroundStyle(.white.opacity(0.78)).layoutPriority(1)
-        }
+                .foregroundStyle(secondaryInk).layoutPriority(1)
+        }.accessibilityElement(children: .combine)
     }
 
-    private func directions(_ card: MaxAttr.ContentState.ToolCard) -> some View {
+    private func thoughtDetails(_ thought: IslandState.ThoughtCaptureState) -> some View {
         HStack(spacing: 8) {
-            if showCameraPreview, let url = card.navigationImageURL, let photo = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: photo).resizable().scaledToFill()
-                    .frame(width: 64, height: 52).clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 11))
-                    .accessibilityLabel("Destination map preview").privacySensitive()
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(card.line1).font(.subheadline.bold()).lineLimit(1)
-                Text(card.routeSummary ?? card.line2).font(.caption).lineLimit(2).foregroundStyle(glacier)
-            }.privacySensitive()
-            Spacer(minLength: 0)
-            if let url = card.navigationURL {
-                Link("Go", destination: url).font(.subheadline.bold()).foregroundStyle(.black)
-                    .frame(minWidth: 44, minHeight: 44).background(glacier, in: Capsule())
-                    .accessibilityLabel("Navigate in Apple Maps")
-            }
-        }
-    }
-
-    private func thoughtDetails(_ thought: MaxAttr.ContentState.ThoughtCaptureState) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if let start = thought.startedAt {
-                HStack {
-                    Label("Recording thought", systemImage: "record.circle")
-                    Spacer()
-                    Text(start, style: .timer).monospacedDigit().accessibilityLabel("Recording duration")
-                }.font(.caption.weight(.semibold))
-            } else {
-                Text("Review thought").font(.subheadline.weight(.semibold))
-            }
-            if !state.snippet.isEmpty {
-                Text(state.snippet).font(.caption).lineLimit(2).privacySensitive()
-            }
-            HStack(spacing: 12) {
-                if thought.startedAt != nil {
-                    Button(intent: ReviewIslandThoughtIntent(id: thought.id, action: "review")) { Text("Stop and review") }
-                } else {
-                    Button(intent: ReviewIslandThoughtIntent(id: thought.id, action: "save")) { Text("Save") }
-                    Button(intent: ReviewIslandThoughtIntent(id: thought.id, action: "discard")) { Text("Discard") }
+            VStack(alignment: .leading, spacing: 3) {
+                if let start = thought.startedAt {
+                    Text(start, style: .timer).font(.headline.monospacedDigit())
+                        .accessibilityLabel("Recording duration")
+                } else { Text("Save thought?").font(.headline) }
+                if state.hasSnippet { Text(state.snippet).font(.caption).lineLimit(2).privacySensitive() }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if thought.startedAt != nil {
+                Button(intent: ReviewIslandThoughtIntent(id: thought.id, action: "review")) {
+                    Text("Stop and review").frame(minHeight: 44)
                 }
-            }.font(.caption.weight(.semibold)).tint(glacier)
-        }
-    }
-
-    private func cameraDetails(_ camera: MaxAttr.ContentState.CameraCard) -> some View {
-        HStack(alignment: .center, spacing: 9) {
-            if let url = camera.thumbnailURL, let photo = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: photo).resizable().scaledToFill()
-                    .frame(width: 43, height: 43)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .accessibilityHidden(true)
-            }
-            if let result = camera.result {
-                Text(result)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(4)
             } else {
-                Text(camera.stage == .captured ? "Open Max to identify" : camera.stage.label)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
+                Button(intent: ReviewIslandThoughtIntent(id: thought.id, action: "save")) {
+                    Text("Save").frame(minWidth: 44, minHeight: 44)
+                }
+                Button(intent: ReviewIslandThoughtIntent(id: thought.id, action: "discard")) {
+                    Text("Discard").frame(minWidth: 44, minHeight: 44)
+                }
+            }
+        }.font(.caption.weight(.semibold)).buttonStyle(.plain).tint(glacier)
+    }
+}
+
+/// MapKit work belongs to the host. Never request permission, route, or
+/// manufacture a substitute path from within the widget extension.
+private struct DirectionsPreview: View {
+    let card: IslandState.ToolCard
+    let lockScreen: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if let maps = card.safeMapsURL {
+                Link(destination: maps) { layout }
+                    .accessibilityHint("Open directions in Apple Maps")
+            } else {
+                layout
             }
         }
         .privacySensitive()
     }
 
-    private func detail(icon: String, title: String, subtitle: String) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(glacier)
-                .frame(width: 29, height: 29)
-                .background(glacier.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                if !subtitle.isEmpty {
-                    Text(subtitle).font(.caption2).foregroundStyle(.white.opacity(0.72)).lineLimit(2)
+    private var layout: some View {
+        HStack(spacing: 2) {
+            if let image = preview {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(card.line1).font(.headline.bold()).lineLimit(2).minimumScaleFactor(0.88)
+                    if let summary = card.routeSummary, !summary.isEmpty {
+                        Text(summary).font(.subheadline).foregroundStyle(secondaryInk).lineLimit(1)
+                    } else if !card.line2.isEmpty, card.line2 != card.line1 {
+                        Text(card.line2).font(.subheadline).foregroundStyle(secondaryInk).lineLimit(2)
+                    }
+                    if !typeSize.isAccessibilitySize {
+                        if lockScreen, let arrival = card.routeArrival {
+                            Text("ETA \(arrival, style: .time)").font(.caption).foregroundStyle(glacier)
+                        } else if let next = card.routeInstruction, !next.isEmpty {
+                            Text(next).font(.caption).foregroundStyle(glacier).lineLimit(1)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                Image(uiImage: image).resizable().scaledToFit()
+                    .frame(width: 118, height: 70)
+                    .mask {
+                        // Soften the leading edge above the unobstructed attribution area.
+                        ZStack {
+                            LinearGradient(stops: [.init(color: .clear, location: 0),
+                                .init(color: .black, location: 0.17)],
+                                startPoint: .leading, endPoint: .trailing)
+                            LinearGradient(stops: [.init(color: .clear, location: 0.49),
+                                .init(color: .black, location: 0.71)],
+                                startPoint: .top, endPoint: .bottom)
+                        }
+                    }
+                    .accessibilityHidden(true)
+            } else {
+                // A protected image can be unavailable after lock or before
+                // MapKit finishes. Never pair directions with the wrong map.
+                Text(card.safeMapsURL == nil ? "Map unavailable" : "Open in Apple Maps")
+                    .font(.headline).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if card.safeMapsURL != nil {
+                    Image(systemName: "location.fill").font(.title3).foregroundStyle(glacier)
+                        .frame(width: 44, height: 44).accessibilityHidden(true)
                 }
             }
-            .privacySensitive()
         }
-        .accessibilityElement(children: .combine)
+        .frame(minHeight: 44).contentShape(Rectangle())
     }
 
-    private func reminderProgress(stage: MaxAttr.ContentState.ToolCard.ReminderStage?) -> some View {
-        let set = stage == .set
-        return HStack(spacing: 5) {
-            progressSegment("Setting", completed: true)
-            progressSegment("Set", completed: set)
+    private var preview: UIImage? {
+        if let url = card.navigationImageURL, let image = UIImage(contentsOfFile: url.path) { return image }
+        #if MAX_ISLAND_SNAPSHOT_TESTS
+        if let id = card.navigationPreview {
+            let url = URL.cachesDirectory.appendingPathComponent("MaxIslandTest-\(id.uuidString).jpg")
+            return UIImage(contentsOfFile: url.path)
         }
-        .accessibilityHidden(true)
-    }
-
-    private func progressSegment(_ label: String, completed: Bool) -> some View {
-        VStack(spacing: 3) {
-            Capsule().fill(completed ? glacier : .white.opacity(0.24)).frame(height: 3)
-            Text(label).font(.caption2.weight(.medium)).foregroundStyle(completed ? glacier : .white.opacity(0.68))
-        }
-        .frame(maxWidth: .infinity)
+        #endif
+        return nil
     }
 }

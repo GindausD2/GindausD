@@ -142,10 +142,12 @@ jobs:
           devices = json.load(sys.stdin)["devices"]
           duo = next((d["udid"] for d in devices.get("com.apple.CoreSimulator.SimRuntime.iOS-27-1", [])
                       if d["name"] == "iPhone Duo"), None)
-          if duo is None:
-              sys.exit("The hosted runner has no iPhone Duo with the iOS 27.1 runtime.")
-          print(duo)
+          print(duo or "")
           ')
+            if [[ -z "$duo_id" ]]; then
+              echo "::warning::Skipped iPhone Duo capture. No Duo simulator with the iOS 27.1 runtime is available."
+              exit 0
+            fi
             xcrun simctl bootstatus "$duo_id" -b
             echo "Installing Max on iPhone Duo"
             xcrun simctl install "$duo_id" build/Build/Products/Debug-iphonesimulator/Max.app
@@ -173,8 +175,8 @@ jobs:
             xcrun simctl io "$duo_id" screenshot --display=1 duo-screenshots/Max-iPhone-Duo-Dynamic-Island.png
             sleep 20
             xcrun simctl io "$duo_id" screenshot --display=1 duo-screenshots/Max-iPhone-Duo-Settled.png
-            if [[ "$state" != active ]]; then
-              echo "::error::No active Max Live Activity was confirmed on iPhone Duo."
+            if [[ "$state" != active:listening ]]; then
+              echo "::error::No active Max listening state was confirmed on iPhone Duo."
               exit 1
             fi
           } 2>&1 | tee duo-launch.log

@@ -4,7 +4,7 @@ import Foundation
 /// Requests never bypass Home's access gate or start a microphone in the background.
 @MainActor
 enum MaxShortcutRequest {
-    enum Action: Equatable { case voice, islandTalk, brain(UUID), reply(UUID), island, camera, saveThought, type, call(UUID), email(UUID), day, commitments }
+    enum Action: Equatable { case voice, islandTalk, brain(UUID), reply(UUID), island, camera, saveThought, type, call(UUID), email(UUID), inbox, day, commitments }
     private static let brainKey = "max.pendingBrainReview"
     private static let directKey = "max.pendingDirectVoice"
     private static let replyKey = "max.pendingIslandReply"
@@ -13,6 +13,7 @@ enum MaxShortcutRequest {
     private static let islandKey = "max.pendingIslandActivation"
     private static let cameraKey = "max.pendingCameraActivation"
     private static let typeKey = "max.pendingTypeActivation"
+    private static let inboxKey = "max.pendingInboxReview"
     private static let emailKey = "max.pendingEmailReview"
     private static let dayKey = "max.pendingDay"
     private static let commitmentsKey = "max.pendingCommitments"
@@ -31,6 +32,7 @@ enum MaxShortcutRequest {
         case .camera: defaults.set(true, forKey: cameraKey)
         case .saveThought: defaults.set(true, forKey: thoughtKey)
         case .type: defaults.set(true, forKey: typeKey)
+        case .inbox: defaults.set(true, forKey: inboxKey)
         case .email(let id): defaults.set(id.uuidString, forKey: emailKey)
         case .day: defaults.set(true, forKey: dayKey)
         case .commitments: defaults.set(true, forKey: commitmentsKey)
@@ -56,6 +58,7 @@ enum MaxShortcutRequest {
         else if defaults.bool(forKey: cameraKey) { action = .camera }
         else if defaults.bool(forKey: thoughtKey) { action = .saveThought }
         else if defaults.bool(forKey: typeKey) { action = .type }
+        else if defaults.bool(forKey: inboxKey) { action = .inbox }
         else if defaults.bool(forKey: dayKey) { action = .day }
         else if defaults.bool(forKey: commitmentsKey) { action = .commitments }
         else if let rawID = defaults.string(forKey: emailKey), let id = UUID(uuidString: rawID) { action = .email(id) }
@@ -79,6 +82,7 @@ enum MaxShortcutRequest {
         defaults.removeObject(forKey: islandKey)
         defaults.removeObject(forKey: cameraKey)
         defaults.removeObject(forKey: typeKey)
+        defaults.removeObject(forKey: inboxKey)
         defaults.removeObject(forKey: emailKey)
         defaults.removeObject(forKey: dayKey)
         defaults.removeObject(forKey: commitmentsKey)

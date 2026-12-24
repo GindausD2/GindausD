@@ -1,0 +1,59 @@
+#if DEBUG && targetEnvironment(simulator)
+import XCTest
+
+/// Run only against the disposable simulator created by capture-island.sh.
+/// These are raw screens for review. A requested gesture doesn't prove that
+/// SpringBoard exposed the corresponding surface or rendered a specific pixel.
+@MainActor
+final class IslandSurfaceTests: XCTestCase {
+    func testSpringBoardSurfaces() async throws {
+        let model = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? ""
+        guard model.hasPrefix("MaxIslandTest-") else { throw XCTSkip("Disposable simulator required") }
+        let app = XCUIApplication()
+        app.launchArguments = ["--duo-island-screenshot", "--island-ui-test"]
+        app.launch()
+        let marker = app.staticTexts["max-island-activity-state"]
+        let ready = marker.waitForExistence(timeout: 15) && marker.wait(
+            for: \.label, toEqual: "ActivityKit fixture · active:listening", timeout: 15)
+        guard ready else {
+            throw XCTSkip("No confirmed listening fixture, skipping system gestures.")
+        }
+
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        guard settings.wait(for: .runningForeground, timeout: 10) else {
+            throw XCTSkip("Settings did not enter foreground.")
+        }
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        try await photograph("01-Compact-Attempt")
+        // Prefer the accessible listening region. Some simulator releases hide
+        // the Island from UI automation. The fallback is a test gesture only.
+        let region = system.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Listening")).firstMatch
+        if region.waitForExistence(timeout: 2), region.isHittable {
+            region.press(forDuration: 1.0)
+        } else {
+            let position = model.contains("-duo-") ? CGVector(dx: 0.895, dy: 0.135) : CGVector(dx: 0.50, dy: 0.043)
+            settings.coordinate(withNormalizedOffset: position).press(forDuration: 1.0)
+        }
+        try await photograph("02-Expanded-Attempt")
+        // XCUIDevice has no public lock button. Notification Center may expose
+        // the same card. It is never labeled as a locked-device screenshot.
+        XCUIDevice.shared.press(.home)
+        try await Task.sleep(for: .seconds(1))
+        let start = system.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.002))
+        let end = system.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.84))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        try await photograph("03-Notification-Center-Attempt")
+        XCUIDevice.shared.press(.home)
+    }
+
+    private func photograph(_ label: String) async throws {
+        try await Task.sleep(for: .milliseconds(900))
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        capture.name = label
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+}
+#endif

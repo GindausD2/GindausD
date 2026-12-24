@@ -1,4 +1,3 @@
-import MapKit
 import CoreLocation
 import WeatherKit
 import Contacts
@@ -24,7 +23,12 @@ final class ToolsService {
             guard StorageService.shared.usesSavedMemory, let title = input["title"] as? String,
                   let timestamp = input["occurredAt"] as? String, let date = ISO8601DateFormatter().date(from: timestamp) else { return encodeResult(["error": "Memory must be enabled and the event needs a title and an exact date. Ask for missing details."]) }
             let event = LifeEvent(title: title, person: input["person"] as? String ?? "", place: input["place"] as? String ?? "", occurredAt: date, notes: input["notes"] as? String ?? "")
-            guard let id = await LifeMemoryApproval.shared.propose(event, scope: StorageService.shared.accountScope) else { return encodeResult(["error": "Life memory was not saved. The user cancelled or the account/memory setting changed."]) }
+            let scope = StorageService.shared.accountScope
+            guard let id = await LifeMemoryApproval.shared.propose(event, scope: scope), !Task.isCancelled,
+                  StorageService.shared.accountScope == scope, StorageService.shared.usesSavedMemory,
+                  StorageService.shared.loadLifeEvents().contains(where: { $0.id == id }) else { return encodeResult(["error": "Life memory was not saved. The user cancelled or the account/memory setting changed."]) }
+            LiveActivityService.shared.showToolCard(.init(kind: .meeting, line1: "Event saved",
+                line2: "In Life Memory", iconName: "calendar.badge.checkmark"))
             return encodeResult(["success": true, "id": id, "message": "The user reviewed and saved the event. Attendance status is in recall_life_events; do not assume it happened."])
         case "recall_life_events":
             guard StorageService.shared.usesSavedMemory else { return encodeResult(["error": "Memory is paused."]) }
@@ -80,10 +84,8 @@ final class ToolsService {
             return await getCalendarEvents(input: input, fromIsland: fromIsland)
         case "recall_places":
             return recallPlaces()
-        case "preview_navigation":
+        case "preview_navigation", "get_directions":
             return await previewNavigation(input: input)
-        case "get_directions":
-            return await getDirections(input: input)
         default:
             return encodeResult(["error": "Unknown tool: \(name)"])
         }
@@ -121,6 +123,8 @@ final class ToolsService {
         guard let note = StorageService.shared.saveNote(title: title, content: content) else {
             return encodeResult(["error": "The note couldn’t be saved."])
         }
+        LiveActivityService.shared.showToolCard(.init(kind: .completion, line1: "Note saved",
+            line2: "In Max", iconName: "note.text"))
         return encodeResult([
             "success": true,
             "id": note.id,
@@ -165,10 +169,13 @@ final class ToolsService {
             return question
         case .review(let proposal):
             guard let id = await FactApproval.shared.request(proposal),
-                  store.accountScope == accountScope,
+                  !Task.isCancelled, store.accountScope == accountScope, store.usesSavedMemory,
                   let fact = store.recallFacts().first(where: { $0.id == id }) else {
                 return "That fact wasn’t saved."
             }
+            LiveActivityService.shared.showToolCard(.init(kind: .memory,
+                line1: proposal.previous == nil ? "Fact saved" : "Correction saved",
+                line2: "In Max", iconName: "checkmark.circle.fill"))
             return "Saved in Memory (\(fact.scopeLabel)): \(fact.key) — \(fact.value)"
         }
     }
@@ -347,6 +354,8 @@ final class ToolsService {
                 "fireDate": isoFormatter.string(from: rem.fireDate)
             ]
         }
+        LiveActivityService.shared.showToolCard(.init(kind: .reminder, line1: today ? "Today’s reminders" : "Reminders",
+            line2: "\(upcoming.count) open", iconName: "checklist"))
         return encodeResult(["reminders": mapped, "count": upcoming.count, "moreResults": upcoming.count > mapped.count])
     }
 
@@ -411,32 +420,17 @@ final class ToolsService {
     }
 
     private func composeEmail(input: [String: Any]) async -> String {
-        guard let to = input["to"] as? String,
-              let subject = input["subject"] as? String,
-              let body = input["body"] as? String else {
-            return encodeResult(["error": "Missing to, subject, or body"])
+        guard !Task.isCancelled, UIApplication.shared.applicationState == .active,
+              let scope = AuthService.shared.currentUser?.id, StorageService.shared.accountScope == scope,
+              let to = input["to"] as? String, let subject = input["subject"] as? String,
+              let body = input["body"] as? String,
+              let card = IslandMailSession.shared.prepare(to: to, subject: subject, body: body, scope: scope),
+              let id = card.draft?.id else {
+            return encodeResult(["error": "Check the recipient, subject and body in Max. Nothing was sent."])
         }
-
-        let toEnc      = to.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? to
-        let subjectEnc = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? subject
-        let bodyEnc    = body.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? body
-        let mailtoURL  = "mailto:\(toEnc)?subject=\(subjectEnc)&body=\(bodyEnc)"
-
-        await openURL(mailtoURL)
-
-        await MainActor.run {
-            LiveActivityService.shared.showToolCard(ToolCard(
-                kind: .email,
-                line1: "To: \(to)",
-                line2: subject,
-                iconName: "envelope.fill"
-            ))
-        }
-
-        return encodeResult([
-            "success": true,
-            "message": "Opening email compose to \(to) with subject '\(subject)'."
-        ])
+        LiveActivityService.shared.showToolCard(card)
+        MaxShortcutRequest.enqueue(.email(id))
+        return encodeResult(["success": true, "message": "Draft prepared for review in Max. Nothing was sent."])
     }
 
     private func makeCall(input: [String: Any]) async -> String {
@@ -701,16 +695,17 @@ final class ToolsService {
 
     static func navigationDestination(in text: String) -> String? {
         let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let spoken = phrase.replacingOccurrences(of: #"^(?:hey Max[, ]+|Max[, ]+)"#, with: "", options: [.regularExpression, .caseInsensitive])
+        let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        let spoken = phrase
+            .replacingOccurrences(of: #"^(?:(?:hey\s+)?max[,! ]+)?(?:please\s+)?"#, with: "", options: options)
+            .replacingOccurrences(of: #"(?:,?\s+please)?[.!?]*$"#, with: "", options: options)
         let find = #"^(?:find|show me|where is|where's) (?:me )?(?:a |the )?(.+)$"#
-        let query = spoken.replacingOccurrences(of: find, with: "$1", options: [.regularExpression, .caseInsensitive])
+        let query = spoken.replacingOccurrences(of: find, with: "$1", options: options)
         if query != spoken, nearbySearchTerm(query) != nil { return query }
-        for prefix in ["take me to ", "navigate to ", "directions to ", "give me directions to ",
-                       "set navigation to ", "get directions to ", "show me directions to "] where spoken.lowercased().hasPrefix(prefix) {
-            let name = spoken.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
-            if !name.isEmpty { return name }
-        }
-        return nil
+        let command = #"^(?:take me to|(?:(?:can|could|would) you (?:please )?)?(?:navigate to|(?:set|start) navigation to|(?:give me |get (?:me )?|show me )?(?:driving )?directions to))\s+"#
+        guard let prefix = spoken.range(of: command, options: options) else { return nil }
+        let name = spoken[prefix.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
     }
 
     static func nearbySearchTerm(_ input: String) -> String? {
@@ -724,149 +719,25 @@ final class ToolsService {
     }
 
     func navigationReply(to destination: String) async -> String {
-        let raw = await previewNavigation(input: ["destination": destination])
-        let result = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
-        if result?["success"] as? Bool == true {
-            return "I found \(result?["destination"] as? String ?? destination). Tap Go to open Apple Maps."
+        switch await NavigationPreviewService.shared.preview(destination) {
+        case .success(let preview): return preview.spoken
+        case .failure(let issue): return issue.rawValue
         }
-        return result?["error"] as? String ?? "Max couldn’t find a map for that destination."
     }
 
     private func previewNavigation(input: [String: Any]) async -> String {
-        let scope = StorageService.shared.accountScope
-        guard let raw = input["destination"] as? String else { return encodeResult(["error": "Ask for a destination."]) }
-        let destination = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !destination.isEmpty, destination.count <= 250 else { return encodeResult(["error": "Choose a valid destination."]) }
-        let request = MKLocalSearch.Request()
-        var origin: CLLocation?
-        request.naturalLanguageQuery = destination
-        if let nearby = Self.nearbySearchTerm(destination) {
-            let permission = CLLocationManager().authorizationStatus
-            guard permission == .authorizedWhenInUse || permission == .authorizedAlways,
-                  let here = await CurrentWeatherService.deviceLocation(),
-                  here.horizontalAccuracy <= 3000, !Task.isCancelled,
-                  StorageService.shared.accountScope == scope else {
-                return encodeResult(["error": "I couldn’t get a recent location. Check location access in Max or give me an address."])
-            }
-            origin = here
-            request.naturalLanguageQuery = nearby
-            request.region = MKCoordinateRegion(center: here.coordinate, latitudinalMeters: 12000, longitudinalMeters: 12000)
-        }
-        do {
-            let response = try await MKLocalSearch(request: request).start()
-            guard !Task.isCancelled, StorageService.shared.accountScope == scope else { return encodeResult(["error": "Session changed."]) }
-            let item: MKMapItem
-            if let origin {
-                let nearby = response.mapItems.compactMap { candidate -> (MKMapItem, CLLocationDistance)? in
-                    guard let distance = candidate.placemark.location?.distance(from: origin),
-                          distance <= 10000 else { return nil }
-                    return (candidate, distance)
-                }
-                guard let closest = nearby.min(by: { $0.1 < $1.1 }) else {
-                    return encodeResult(["error": "No nearby match within 10 km. Try a neighborhood or full address."])
-                }
-                item = closest.0
-            } else if let match = response.mapItems.first {
-                item = match
-            } else { return encodeResult(["error": "No matching location. Ask for a more specific address."]) }
-            if origin == nil && response.mapItems.count > 1 {
-                return encodeResult(["error": "Multiple locations match. Ask for the city or full address.", "matches": response.mapItems.prefix(3).map { $0.placemark.title ?? $0.name ?? destination }])
-            }
-            let coordinate = item.placemark.coordinate
-            let title = item.name ?? destination
-            let address = item.placemark.title ?? destination
-            var components = URLComponents()
-            components.scheme = "https"
-            components.host = "maps.apple.com"
-            components.path = "/"
-            components.queryItems = [URLQueryItem(name: "daddr", value: "\(coordinate.latitude),\(coordinate.longitude)")]
-            var card = ToolCard(kind: .directions, line1: String(title.prefix(100)), line2: String(address.prefix(150)), iconName: "map.fill")
-            card.navigationURL = components.url
-            let options = MKMapSnapshotter.Options()
-            options.region = MKCoordinateRegion(center: coordinate, latitudinalMeters: 900, longitudinalMeters: 900)
-            options.size = CGSize(width: 144, height: 117)
-            options.scale = 2
-            async let route = travelEstimate(to: item)
-            if let snapshot = try? await MKMapSnapshotter(options: options).start(),
-               !Task.isCancelled, StorageService.shared.accountScope == scope,
-               let directory = ToolCard.navigationDirectory {
-                let point = snapshot.point(for: coordinate)
-                let image = UIGraphicsImageRenderer(size: snapshot.image.size).image { _ in
-                    snapshot.image.draw(at: .zero)
-                    UIColor.systemBlue.setFill()
-                    UIBezierPath(ovalIn: CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12)).fill()
-                    UIColor.white.setStroke()
-                    let outline = UIBezierPath(ovalIn: CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12))
-                    outline.lineWidth = 2
-                    outline.stroke()
-                }
-                if let data = image.jpegData(compressionQuality: 0.75) {
-                    let id = UUID()
-                    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                    if (try? data.write(to: directory.appendingPathComponent(id.uuidString + ".jpg"), options: [.atomic, .completeFileProtection])) != nil { card.navigationPreview = id }
-                }
-            }
-            card.routeSummary = await route
-            guard !Task.isCancelled, StorageService.shared.accountScope == scope else {
-                if let url = card.navigationImageURL { try? FileManager.default.removeItem(at: url) }
-                return encodeResult(["error": "Session changed."])
-            }
-            LiveActivityService.shared.showToolCard(card)
-            var result: [String: Any] = ["success": true, "destination": title, "address": address,
-                                         "message": "Destination found. Tap Go to open Apple Maps. Navigation has not started."]
-            if let estimate = card.routeSummary { result["routeEstimate"] = estimate }
-            return encodeResult(result)
-        } catch {
-            return encodeResult(["error": "Could not look up this location. Try a full address."])
-        }
-    }
-
-    private func travelEstimate(to destination: MKMapItem) async -> String? {
-        // Keep the preview usable when location access or a drivable route is unavailable.
-        let authorization = CLLocationManager().authorizationStatus
-        guard authorization == .authorizedAlways || authorization == .authorizedWhenInUse else { return nil }
-        let request = MKDirections.Request()
-        request.source = .forCurrentLocation()
-        request.destination = destination
-        request.transportType = .automobile
-        let directions = MKDirections(request: request)
-        guard let route = try? await directions.calculate().routes.first,
-              route.expectedTravelTime > 0, route.distance > 0 else { return nil }
-        let duration = Duration.seconds(route.expectedTravelTime).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
-        let distance = Measurement(value: route.distance, unit: UnitLength.meters)
-            .formatted(.measurement(width: .abbreviated, usage: .road))
-        return "\(duration) · \(distance) by car"
-    }
-
-    private func getDirections(input: [String: Any]) async -> String {
         guard let destination = input["destination"] as? String else {
-            return encodeResult(["error": "Missing destination"])
+            return encodeResult(["error": "Ask for a destination."])
         }
-
-        let person = input["person"] as? String
-        let note   = input["note"]   as? String
-
-        let encoded = destination.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? destination
-        await openURL("maps://?q=\(encoded)")
-
-        // Save to place memory
-        StorageService.shared.savePlaceVisit(
-            PlaceVisit(destination: destination, person: person, note: note)
-        )
-
-        await MainActor.run {
-            LiveActivityService.shared.showToolCard(ToolCard(
-                kind: .directions,
-                line1: destination,
-                line2: person.map { "Meeting \($0)" } ?? "Opening Maps…",
-                iconName: "map.fill"
-            ))
+        switch await NavigationPreviewService.shared.preview(destination) {
+        case .success(let preview):
+            var result: [String: Any] = ["success": true, "destination": preview.title,
+                "message": "Tap the preview for directions in Apple Maps. Navigation has not started."]
+            if let estimate = preview.estimate { result["routeEstimate"] = estimate }
+            return encodeResult(result)
+        case .failure(let issue):
+            return encodeResult(["error": issue.rawValue])
         }
-
-        return encodeResult([
-            "success": true,
-            "message": "Opening Maps with directions to \(destination)."
-        ])
     }
 
     // MARK: - V1 saved places, weather, and reminder triggers
@@ -917,6 +788,12 @@ final class ToolsService {
                 return encodeResult(["error": "Your session changed. Please try again."])
             }
             StorageService.shared.saveReminder(reminder, scope: scope)
+            guard StorageService.shared.loadReminders(scope: scope).contains(where: { $0.id == id }) else {
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+                return encodeResult(["error": "Couldn’t verify the arrival reminder. Nothing was scheduled."])
+            }
+            LiveActivityService.shared.showToolCard(.init(kind: .reminder, line1: title,
+                line2: "On arrival", iconName: "bell.fill", reminderStage: .set))
             return encodeResult(["success": true, "id": id, "title": title, "triggerKind": "location", "placeName": place.destination, "address": place.note ?? "", "message": "I'll remind you when iOS detects your arrival at \(place.destination). Location accuracy and device settings affect delivery."])
         } catch { return encodeResult(["error": "Couldn't save that arrival reminder."]) }
     }
@@ -931,7 +808,15 @@ final class ToolsService {
         if confirm {
             guard await ReminderApprovalService.shared.confirm(reminder, detail: reminder.triggerSummary(), scope: scope), !Task.isCancelled, StorageService.shared.accountScope == scope else { return encodeResult(["error": "Reminder cancelled. Nothing was scheduled."]) }
         }
-        StorageService.shared.saveReminder(reminder)
+        guard !Task.isCancelled, StorageService.shared.accountScope == scope else {
+            return encodeResult(["error": "Your session changed. Nothing was saved."])
+        }
+        StorageService.shared.saveReminder(reminder, scope: scope)
+        guard StorageService.shared.loadReminders(scope: scope).contains(where: { $0.id == reminder.id }) else {
+            return encodeResult(["error": "Couldn’t verify the new reminder."])
+        }
+        LiveActivityService.shared.showToolCard(.init(kind: .reminder, line1: title,
+            line2: "When you check this context in Max", iconName: "bell.fill", reminderStage: .set))
         return encodeResult(["success": true, "id": reminder.id, "title": title, "triggerKind": "context", "context": context, "message": "Saved ‘\(title)’. \(reminder.triggerSummary()); it does not monitor your activity."])
     }
 

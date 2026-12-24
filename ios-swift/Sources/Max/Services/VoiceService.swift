@@ -70,6 +70,12 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
 
     @Published private(set) var inputLevel: CGFloat = 0
     @Published private(set) var outputLevel: CGFloat = 0
+    // Device synthesis provides word callbacks, not an amplitude measurement.
+    var measuredOutputLevel: CGFloat? {
+        guard isSpeaking, !isPreparingSpeech, currentUtterance == nil,
+              audioPlayer != nil || signaturePlayer != nil else { return nil }
+        return outputLevel
+    }
     private var meterTask: Task<Void, Never>?
 
     nonisolated static func normalizedLevel(decibels: Float) -> CGFloat {
@@ -477,6 +483,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
                 let (data, response) = try await URLSession.shared.data(for: request)
                 try Task.checkCancellation()
                 guard self.playbackID == attempt, StorageService.shared.accountScope == scope,
+                      StorageService.shared.allowsCloudAI(scope: scope),
                       (UIApplication.shared.applicationState == .active || island) else { return }
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                 let errorBody: [String: Any]? = http.statusCode == 200 || data.count > 8192

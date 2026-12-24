@@ -1,0 +1,60 @@
+name: Max Island simulator
+on:
+  push:
+    branches: [codex/max-island-glacier]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: max-island-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: iphone
+            runner: macos-26
+            xcode: '26.2'
+          - profile: duo
+            runner: xcode-27
+            xcode: '27.1'
+    name: Island · ${{ matrix.profile }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: ios-swift
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate simulator test project
+        run: |
+          sdk="/Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer"
+          if [[ -d "$sdk" ]]; then
+            export DEVELOPER_DIR="$sdk"
+            echo "DEVELOPER_DIR=$sdk" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          cp Configuration/Public.example.xcconfig Configuration/Public.xcconfig
+          bash scripts/generate-project.sh
+      - name: Render SwiftUI fixtures and check ActivityKit
+        run: bash scripts/capture-island.sh "${{ matrix.profile }}"
+      - name: Save test renders and system capture attempts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: max-island-${{ matrix.profile }}
+          path: ios-swift/build/IslandEvidence
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Build unsigned Release and check embedded extensions
+        if: always() && matrix.profile == 'iphone'
+        run: |
+          xcodebuild -quiet -project Max.xcodeproj -scheme Max -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath device-build \
+            -clonedSourcePackagesDirPath build/SourcePackages CODE_SIGNING_ALLOWED=NO build
+          python3 scripts/verify_bundle.py device-build/Build/Products/Release-iphoneos/Max.app

@@ -106,7 +106,14 @@ struct IslandReminderAction {
             success = "Reopened ‘\(reminder.title)’."
         }
         guard storage.accountScope == scope else { return "Your session changed." }
-        LiveActivityService.shared.showToolCard(.init(kind: .reminder, line1: success, line2: "", iconName: "checkmark.circle.fill"))
+        let status: String
+        switch change {
+        case .complete: status = "Reminder completed"
+        case .cancel: status = "Reminder cancelled"
+        case .undo: status = "Reminder reopened"
+        case .create, .reschedule: status = "Reminder updated"
+        }
+        LiveActivityService.shared.showToolCard(.init(kind: .reminder, line1: status, line2: "", iconName: "checkmark.circle.fill"))
         return success
     }
 

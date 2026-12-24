@@ -2,7 +2,11 @@ import BackgroundTasks
 import CloudKit
 import Combine
 import SwiftUI
+import UIKit
 import UserNotifications
+#if DEBUG && targetEnvironment(simulator)
+import ActivityKit
+#endif
 
 // ── Required Info.plist keys (add these in Xcode → target → Info) ─────────────
 //
@@ -26,6 +30,9 @@ struct MaxApp: App {
     @StateObject private var authService = AuthService.shared
     @AppStorage("max.appearance") private var appearance: String = "system"
     @Environment(\.scenePhase) private var scenePhase
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var islandFixtureState = "waiting"
+    #endif
 
     init() {
         configureAppearance()
@@ -60,8 +67,15 @@ struct MaxApp: App {
                 }
                 // Handle widget deep link: maxapp://listen
                 .onOpenURL { url in
+                    if url.scheme == "https" {
+                        if let destination = LiveActivityService.shared.activeMapsDestination(matching: url) {
+                            UIApplication.shared.open(destination)
+                        }
+                        return
+                    }
                     guard url.scheme == "maxapp" else { return }
                     switch url.host {
+                    case "island": MaxShortcutRequest.enqueue(.island)
                     case "listen":
                         MaxShortcutRequest.enqueue(url.query == "source=island" ? .islandTalk : .voice)
                     case "brain":
@@ -70,6 +84,7 @@ struct MaxApp: App {
                         if let id = UUID(uuidString: url.lastPathComponent) { MaxShortcutRequest.enqueue(.reply(id)) }
                     case "type":
                         MaxShortcutRequest.enqueue(.type)
+                    case "inbox": MaxShortcutRequest.enqueue(.inbox)
                     case "email-review":
                         if let id = UUID(uuidString: url.lastPathComponent) { MaxShortcutRequest.enqueue(.email(id)) }
                     case "day": MaxShortcutRequest.enqueue(.day)
@@ -136,6 +151,13 @@ struct MaxApp: App {
         #if DEBUG && targetEnvironment(simulator)
         if isCapturingDuoScreenshots {
             HomeView()
+                .overlay(alignment: .bottom) {
+                    if ProcessInfo.processInfo.arguments.contains("--island-ui-test") {
+                        Text("ActivityKit fixture · " + islandFixtureState)
+                            .padding().background(.regularMaterial, in: Capsule())
+                            .accessibilityIdentifier("max-island-activity-state")
+                    }
+                }
                 .task(id: scenePhase) {
                     // A cold simulator may deliver onAppear while still inactive.
                     // Wait for the foreground before making an ActivityKit request.
@@ -150,8 +172,25 @@ struct MaxApp: App {
                     if activity.hasActiveIsland {
                         await activity.showIslandTurn(.listening, level: 7, clearCard: true)
                     }
+                    // Read back the delivered payload. A request alone, a stale activity
+                    // or a still-idle activity doesn't prove the listening turn reached iOS.
+                    var status = "unconfirmed: " + String(describing: result)
+                    for _ in 0..<50 {
+                        guard !Task.isCancelled else { return }
+                        let delivered = Activity<MaxActivityAttributes>.activities.contains { item in
+                            let state = item.content.state
+                            return item.activityState == .active && state.phase == .listening
+                                && state.audioLevel == 7 && state.isVoiceSession == true
+                                && !state.hasSnippet && !state.hasCard
+                        }
+                        if delivered {
+                            status = "active:listening"
+                            break
+                        }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
                     guard !Task.isCancelled else { return }
-                    let status = activity.hasActiveIsland ? "active" : String(describing: result)
+                    islandFixtureState = status
                     try? Data(status.utf8).write(to: marker, options: .atomic)
                 }
         } else {

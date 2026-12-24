@@ -37,6 +37,8 @@ final class LiveActivityService: ObservableObject {
     private var currentState = MaxActivityAttributes.ContentState(phase: .idle, snippet: "")
     private var updateTask: Task<Void, Never>?
     private var cardExpiryTask: Task<Void, Never>?
+    private var cardExpiresAt: Date?
+    private var messageExpiresAt: Date?
     private var messageExpiryTask: Task<Void, Never>?
 
     private var presenceAttempt = UUID()
@@ -105,9 +107,8 @@ final class LiveActivityService: ObservableObject {
     private func clearVoiceText() {
         var state = currentState
         state.snippet = ""
-        if let card = state.toolCard, card.kind == .recap {
+        if let card = state.toolCard, card.kind == .recap || card.awaitingConfirmation == true {
             state.toolCard = nil
-            cardExpiryTask?.cancel()
         }
         if state != currentState { push(state) }
     }
@@ -151,6 +152,11 @@ final class LiveActivityService: ObservableObject {
         }
     }
 
+    var hasActiveConfirmation: Bool {
+        hasActiveIsland && currentState.toolCard?.awaitingConfirmation == true &&
+            (cardExpiresAt ?? .distantPast) > Date()
+    }
+
     var hasActiveIsland: Bool {
         currentActivity?.activityState == .active || currentActivity?.activityState == .stale
     }
@@ -158,7 +164,8 @@ final class LiveActivityService: ObservableObject {
     // A preview never writes a message, changes tools, confirms an action or starts audio.
     func previewAnswer(_ text: String, scope: String) {
         guard !Task.isCancelled, Self.showsVoiceText, hasActiveIsland, currentState.phase == .thinking,
-              currentState.isVoiceSession == true, !currentState.hasCard, AuthService.shared.currentUser?.id == scope,
+              currentState.isVoiceSession == true, currentState.toolCard == nil, currentState.camera == nil,
+              currentState.thought == nil, AuthService.shared.currentUser?.id == scope,
               StorageService.shared.allowsCloudAI(scope: scope) else { return }
         var state = currentState
         state.snippet = String(text.unicodeScalars.prefix(160))
@@ -169,20 +176,24 @@ final class LiveActivityService: ObservableObject {
     func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "",
                         level: UInt8? = nil, clearCard: Bool = false, isStatus: Bool = false,
                         thought: MaxActivityAttributes.ContentState.ThoughtCaptureState? = nil, replyID: UUID? = nil) async {
-        if clearCard { cardExpiryTask?.cancel() }
+        let ended = phase == .ended || phase == .interrupted
+        let removeCard = clearCard || (ended && currentState.toolCard?.awaitingConfirmation == true)
+        if removeCard { cardExpiryTask?.cancel() }
         if let cameraSession { clearCamera(session: cameraSession) }
         let snippet = Self.showsVoiceText || isStatus ? String(text.unicodeScalars.prefix(160)) : ""
         var state = MaxActivityAttributes.ContentState(phase: phase, snippet: snippet,
-                                                       toolCard: clearCard ? nil : currentState.toolCard)
+                                                       toolCard: removeCard ? nil : currentState.toolCard,
+                                                       emailAlert: currentState.emailAlert)
         state.macLastActive = currentState.macLastActive
         state.pendingEmails = currentState.pendingEmails
         state.replyID = replyID
         state.thought = thought
         state.audioLevel = level
         state.isVoiceSession = phase == .listening || phase == .thinking || phase == .speaking
+        messageExpiryTask?.cancel()
+        messageExpiresAt = ended ? Date().addingTimeInterval(15) : nil
         if state != currentState { push(state) }
-        if phase == .ended || phase == .interrupted {
-            messageExpiryTask?.cancel()
+        if ended {
             messageExpiryTask = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 guard let self, self.currentState.phase == phase else { return }
@@ -210,20 +221,28 @@ final class LiveActivityService: ObservableObject {
     // MARK: - Update
 
     func update(phase: MaxActivityAttributes.ContentState.Phase, snippet: String = "") {
-        let clipped = String(snippet.suffix(80))
+        messageExpiryTask?.cancel()
+        messageExpiresAt = nil
+        let clipped = String(snippet.unicodeScalars.prefix(160))
         var state = currentState
         state.phase = phase
         state.replyID = nil
-        state.audioLevel = nil
+        if phase != currentState.phase { state.audioLevel = nil }
         state.isVoiceSession = nil
+        state.thought = nil
         state.snippet = Self.showsVoiceText ? clipped : ""
-        push(state)
+        if state != currentState { push(state) }
     }
 
-    func updateVoiceMeter(_ level: CGFloat, phase: MaxActivityAttributes.ContentState.Phase) {
-        guard currentState.phase == phase, currentState.isVoiceSession != true else { return }
+    // App voice, distinct from the LiveActivityIntent's audio owner. Text and
+    // level travel together so intermediate text never resets the live meter.
+    func updateAppVoice(_ phase: MaxActivityAttributes.ContentState.Phase,
+                        snippet: String, level: CGFloat?) {
+        guard currentState.phase == phase, currentState.isVoiceSession != true,
+              currentState.thought == nil, currentState.camera == nil else { return }
         var state = currentState
-        state.audioLevel = IslandVoiceTurn.meter(level)
+        state.snippet = Self.showsVoiceText ? String(snippet.unicodeScalars.prefix(160)) : ""
+        state.audioLevel = level.map { IslandVoiceTurn.meter($0) }
         if state != currentState { push(state) }
     }
 
@@ -294,19 +313,65 @@ final class LiveActivityService: ObservableObject {
     }
 
     func showToolCard(_ card: ToolCard) {
-        guard currentActivity != nil else { return }
+        guard hasActiveIsland else { return }
         cardExpiryTask?.cancel()
         var state = currentState
         state.toolCard = card
+        let fallback: TimeInterval
+        if card.draft != nil { fallback = 300 }
+        else if card.awaitingConfirmation == true { fallback = 90 }
+        else if card.kind == .directions { fallback = 90 }
+        else if card.brainID != nil { fallback = 180 }
+        else if card.callRequestID != nil { fallback = 120 }
+        else { fallback = 25 }
+        let deadline = card.draft.flatMap { IslandMailSession.shared.expiration($0.id) } ?? card.countdownUntil
+        let delay = deadline.map { max(1, $0.timeIntervalSinceNow) } ?? fallback
+        cardExpiresAt = Date().addingTimeInterval(delay)
         push(state)
-        if card.reminderStage != .setting {
-            cardExpiryTask = Task { [weak self] in
-                let fallback: TimeInterval = card.draft != nil ? 300 : (card.kind == .directions ? 90 : 25)
-                let delay = card.countdownUntil.map { max(1, $0.timeIntervalSinceNow) } ?? fallback
-                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-                self?.clearToolCard(matching: card)
+        cardExpiryTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            if let id = card.navigationID, self.currentState.toolCard?.navigationID == id {
+                // A new route snapshot still has the original card's deadline.
+                if let latest = self.currentState.toolCard { self.clearToolCard(matching: latest) }
+            } else {
+                self.clearToolCard(matching: card)
             }
         }
+    }
+
+    func isShowingNavigation(_ id: UUID) -> Bool {
+        hasActiveIsland && currentState.toolCard?.kind == .directions &&
+            currentState.toolCard?.navigationID == id && (cardExpiresAt ?? .distantPast) > Date()
+    }
+
+    func clearNavigation(_ id: UUID) {
+        guard let card = currentState.toolCard, card.kind == .directions, card.navigationID == id else { return }
+        clearToolCard(matching: card)
+    }
+
+    func activeMapsDestination(matching url: URL) -> URL? {
+        let auth = AuthService.shared
+        guard let user = auth.currentUser, user.id == StorageService.shared.accountScope,
+              !auth.isDemoExpired, !auth.isRestoringSession, !auth.isUpgradingDemo,
+              user.allowsAccess(hasSubscription: StoreKitService.shared.isSubscribed, at: .now),
+              currentActivity?.activityState == .active, currentState.camera == nil,
+              currentState.thought == nil, currentState.phase != .interrupted,
+              let card = currentState.toolCard, let id = card.navigationID, isShowingNavigation(id),
+              let destination = card.safeMapsURL, destination.absoluteString == url.absoluteString else { return nil }
+        return destination
+    }
+
+    func updateNavigation(_ card: ToolCard) {
+        guard !Task.isCancelled, card.kind == .directions, let id = card.navigationID, isShowingNavigation(id) else {
+            if let url = card.navigationImageURL, url != currentState.toolCard?.navigationImageURL {
+                try? FileManager.default.removeItem(at: url)
+            }
+            return
+        }
+        var next = currentState
+        next.toolCard = card
+        if next != currentState { push(next) }
     }
 
     func clearToolCard(matching card: ToolCard) {
@@ -368,7 +433,9 @@ final class LiveActivityService: ObservableObject {
         cameraSession = nil
         cameraImage = nil
         cardExpiryTask?.cancel()
+        cardExpiresAt = nil
         messageExpiryTask?.cancel()
+        messageExpiresAt = nil
         let pendingUpdate = updateTask
         updateTask?.cancel()
         updateTask = nil
@@ -386,17 +453,49 @@ final class LiveActivityService: ObservableObject {
     private func push(_ state: MaxActivityAttributes.ContentState, alert: AlertConfiguration? = nil) {
         guard let activity = currentActivity else { return }
         if let old = currentState.toolCard?.navigationImageURL, old != state.toolCard?.navigationImageURL { try? FileManager.default.removeItem(at: old) }
+        if state.toolCard == nil {
+            cardExpiryTask?.cancel()
+            cardExpiresAt = nil
+        }
+        if state.phase != .ended && state.phase != .interrupted { messageExpiresAt = nil }
         var next = state
         next.macLastActive = lastMac
         next.pendingEmails = emailPromises
         currentState = next
-        let display = next.displayState()
+        var display = next.displayState()
+        // Keep the count available for standby without masking active replies.
+        if display.phase != .idle { display.emailAlert = nil }
+        if !Self.showsVoiceText, var card = display.toolCard {
+            if card.awaitingConfirmation == true {
+                card.line1 = card.kind == .recap ? "Save promise?" : "Review this change"
+                card.line2 = "Say Confirm or Cancel"
+            } else {
+                switch card.kind {
+                case .reminder where card.reminderStage != nil:
+                    card.line1 = card.reminderStage == .setting ? "Saving in Max" : "Saved in Max"
+                    card.line2 = ""
+                case .call where card.callRequestID != nil:
+                    card.line1 = "Phone call"
+                case .calendar:
+                    if card.iconName == "calendar.badge.plus" { card.line1 = "Event added" }
+                    else if card.iconName == "calendar" { card.line1 = "Calendar checked" }
+                    card.line2 = ""
+                case .weather:
+                    card.line1 = "Weather"
+                    card.line2 = "Forecast ready"
+                default: break
+                }
+            }
+            display.toolCard = card
+        }
         var expiry = Date().addingTimeInterval(8 * 3600)
         if display.activeVoice {
             expiry = Date().addingTimeInterval(150)
         }
+        if let deadline = cardExpiresAt { expiry = min(expiry, deadline) }
+        if display.toolCard == nil, let deadline = messageExpiresAt { expiry = min(expiry, deadline) }
         if let mac = lastMac, MaxActivityAttributes.ContentState.recentMac(mac, at: .now),
-           !display.activeVoice || display.toolCard?.kind == .mac {
+           display.isStandby || display.toolCard?.kind == .mac {
             expiry = min(expiry, mac.addingTimeInterval(MaxActivityAttributes.ContentState.macLifetime))
         }
         let stale = expiry

@@ -178,19 +178,11 @@ struct HomeView: View {
             .sheet(isPresented: $showReport) { SupportContactView(reporting: true) }
             .onAppear(perform: restoreConversation)
             .onChange(of: viewModel.conversationState) { _, state in updateLiveActivity(state) }
-            .onChange(of: viewModel.streamingText) { _, text in updateLiveActivitySnippet(text) }
+            .onChange(of: viewModel.isTranscribing) { _, _ in updateLiveActivity(viewModel.conversationState) }
             .onChange(of: playback.isPreparingSpeech) { _, _ in
                 if viewModel.conversationState == .speaking { updateLiveActivity(.speaking) }
             }
-            .onReceive(playback.$inputLevel.combineLatest(playback.$outputLevel)
-                .throttle(for: .milliseconds(1400), scheduler: RunLoop.main, latest: true)) { levels in
-                    guard !IslandVoiceTurn.shared.isRunning else { return }
-                    if viewModel.conversationState == .listening {
-                        liveActivity.updateVoiceMeter(levels.0, phase: .listening)
-                    } else if playback.isSpeaking && !playback.isPreparingSpeech {
-                        liveActivity.updateVoiceMeter(levels.1, phase: .speaking)
-                    }
-            }
+            .task(id: viewModel.conversationState) { await sampleAppVoice() }
             .onReceive(NotificationCenter.default.publisher(for: .maxStartBriefing)) { _ in
                 showProfile = false
                 UserDefaults.standard.removeObject(forKey: "max.pendingBriefing")
@@ -399,7 +391,11 @@ struct HomeView: View {
                 CommitmentEditor(review: review) { viewModel.didSaveCommitment(scope: review.scope) }
             }
             .sheet(item: $viewModel.thoughtDraft) { draft in
-                AddFactView(account: draft.account, capturedText: draft.text, captureNotice: draft.notice) {}
+                AddFactView(account: draft.account, capturedText: draft.text, captureNotice: draft.notice) {
+                    guard StorageService.shared.accountScope == draft.account else { return }
+                    liveActivity.showToolCard(.init(kind: .memory, line1: "Thought saved",
+                        line2: "In Max", iconName: "checkmark.circle.fill"))
+                }
             }
     }
 
@@ -430,19 +426,39 @@ struct HomeView: View {
 
     private func updateLiveActivity(_ state: ConversationState) {
         guard !IslandVoiceTurn.shared.isRunning else { return }
+        if viewModel.isTranscribing {
+            liveActivity.update(phase: .thinking)
+            return
+        }
         switch state {
         case .idle: liveActivity.keepAlive()
         case .listening: liveActivity.start()
-        case .thinking: liveActivity.update(phase: .thinking)
-        case .speaking: liveActivity.update(phase: playback.isPreparingSpeech ? .thinking : .speaking)
+        case .thinking: liveActivity.update(phase: .thinking, snippet: viewModel.islandSnippet)
+        case .speaking:
+            guard playback.isSpeaking else { return }
+            liveActivity.update(phase: playback.isPreparingSpeech ? .thinking : .speaking,
+                                snippet: viewModel.islandSnippet)
         }
     }
 
-    private func updateLiveActivitySnippet(_ text: String) {
-        guard !IslandVoiceTurn.shared.isRunning else { return }
-        let state = viewModel.conversationState
-        guard state == .thinking || state == .speaking else { return }
-        liveActivity.update(phase: state == .thinking || playback.isPreparingSpeech ? .thinking : .speaking, snippet: text)
+    // Sample once per interval instead of writing every token or audio-buffer update.
+    @MainActor
+    private func sampleAppVoice() async {
+        while !Task.isCancelled && viewModel.conversationState != .idle {
+            do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+            guard !Task.isCancelled, !IslandVoiceTurn.shared.isRunning, !viewModel.isTranscribing,
+                  liveActivity.hasActiveIsland else { continue }
+            switch viewModel.conversationState {
+            case .listening:
+                liveActivity.updateAppVoice(.listening, snippet: viewModel.islandSnippet, level: playback.inputLevel)
+            case .thinking:
+                liveActivity.updateAppVoice(.thinking, snippet: viewModel.islandSnippet, level: nil)
+            case .speaking:
+                guard playback.isSpeaking, !playback.isPreparingSpeech else { continue }
+                liveActivity.updateAppVoice(.speaking, snippet: viewModel.islandSnippet, level: playback.measuredOutputLevel)
+            case .idle: return
+            }
+        }
     }
 
     private func handlePendingShortcut() {
@@ -495,6 +511,11 @@ struct HomeView: View {
                     if StorageService.shared.accountScope == scope { islandNotice = error.localizedDescription }
                 }
             }
+            return
+        }
+        if action == .inbox {
+            IslandVoiceTurn.shared.cancel()
+            openEmailBrief()
             return
         }
         if action == .day || action == .commitments {
@@ -687,6 +708,14 @@ struct HomeView: View {
                             ForEach(viewModel.messages) { msg in
                                 VStack(alignment: .leading, spacing: 4) {
                                     TranscriptBubble(message: msg, isStreaming: msg.isStreaming)
+                                    if let destination = viewModel.directionsURL(for: msg) {
+                                        Link(destination: destination) {
+                                            Label("Open in Apple Maps", systemImage: "map")
+                                                .font(.callout.weight(.semibold))
+                                                .frame(minHeight: 44)
+                                        }
+                                        .padding(.horizontal, 20)
+                                    }
                                     if let credit = msg.weatherCredit { WeatherCreditLink(credit: credit).padding(.horizontal, 20) }
                                     meetingLinks(for: msg)
                                     if viewModel.relatedOffer?.messageID == msg.id {
@@ -1242,6 +1271,23 @@ final class HomeViewModel: ObservableObject {
     @Published private(set) var relatedOffer: RelatedOffer?
     private var lastMemoryOffer: Date?
     private var capturingThought = false
+    private var islandVoiceReply = ""
+    private var shareAppVoiceStream = false
+
+    // Private recall, draft dictation, typed messages and images never become
+    // an Island transcript. Opt-in is checked again at publication time.
+    var islandSnippet: String {
+        guard LiveActivityService.showsVoiceText, !capturingThought, !isDictating,
+              loadedScope == storage.accountScope else { return "" }
+        let text: String
+        switch conversationState {
+        case .listening: text = liveTranscript
+        case .thinking: text = shareAppVoiceStream ? streamingText : ""
+        case .speaking: text = islandVoiceReply
+        case .idle: return ""
+        }
+        return IslandMailSession.shared.hidesInput(text) ? "" : text
+    }
 
     private let storage = StorageService.shared
     private let claude: any ReplyStreaming
@@ -1319,6 +1365,14 @@ final class HomeViewModel: ObservableObject {
     }
 
     private var islandHandoffAt: Date?
+    // Keep the coordinate-bearing URL out of persisted and synced chat data.
+    private var directions: (scope: String, messageID: String, url: URL)?
+
+    func directionsURL(for message: Message) -> URL? {
+        guard let directions, directions.scope == storage.accountScope,
+              message.id == directions.messageID else { return nil }
+        return directions.url
+    }
 
     func continueFromIsland() {
         islandHandoffAt = IslandVoiceTurn.shared.context(for: storage.accountScope).isEmpty ? nil : .now
@@ -1326,6 +1380,7 @@ final class HomeViewModel: ObservableObject {
 
     func loadMessages() {
         if loadedScope != storage.accountScope {
+            directions = nil
             islandHandoffAt = nil
             connectedRequest = nil
             relatedOffer = nil
@@ -1344,6 +1399,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     func clearHistory() {
+        directions = nil
         islandHandoffAt = nil
         endConversation()
         storage.clearMessages()
@@ -1483,7 +1539,9 @@ final class HomeViewModel: ObservableObject {
         startListening()
     }
 
-    private func playSpeech(_ text: String, continueListening: Bool = false) {
+    private func playSpeech(_ text: String, continueListening: Bool = false, shareReply: Bool = false) {
+        islandVoiceReply = shareReply && LiveActivityService.showsVoiceText
+            ? String(ReplyText.display(text).unicodeScalars.prefix(160)) : ""
         speechCompletionTask?.cancel()
         let speechID = turnID
         let speechScope = storage.accountScope
@@ -1501,6 +1559,7 @@ final class HomeViewModel: ObservableObject {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             }
             guard self.turnID == speechID, self.storage.accountScope == speechScope, !Task.isCancelled else { return }
+            self.islandVoiceReply = ""
             self.conversationState = .idle
             if continueListening, self.continuousActive, !self.usesSignatureVoice || self.voice.playbackNotice == nil,
                self.isForeground() { self.startListening() }
@@ -1529,6 +1588,8 @@ final class HomeViewModel: ObservableObject {
             let snapshot = await BriefingService.shared.snapshot()
             guard turnID == briefingID, !Task.isCancelled, storage.accountScope == scope else { return }
             conversationState = .idle
+            LiveActivityService.shared.showToolCard(.init(kind: .briefing, line1: "Briefing ready",
+                line2: "Read in Max", iconName: "sunrise.fill"))
             addUserMessage("Give me my daily briefing.")
             var reply = Message(role: "assistant", content: snapshot.text)
             reply.weatherCredit = snapshot.credit
@@ -1549,6 +1610,8 @@ final class HomeViewModel: ObservableObject {
 
     func endConversation() {
         phoneCallTarget = nil
+        islandVoiceReply = ""
+        shareAppVoiceStream = false
         capturingThought = false
         thoughtDraft = nil
         brainVisit = nil
@@ -1710,14 +1773,15 @@ final class HomeViewModel: ObservableObject {
                 return
             }
             addUserMessage(transcription)
-            streamResponse(userText: transcription, imageData: nil)
+            streamResponse(userText: transcription, imageData: nil, spoken: true)
         }
     }
 
     private func stopSpeaking() { endConversation() }
 
     private func addUserMessage(_ text: String) {
-        let msg = Message(role: "user", content: text)
+        var msg = Message(role: "user", content: text)
+        if ToolsService.navigationDestination(in: text) != nil { msg.isPrivateRecall = true }
         messages.append(msg)
         storage.saveMessages(messages)
     }
@@ -1789,7 +1853,8 @@ final class HomeViewModel: ObservableObject {
     }
 
     private func isLocalRequest(_ text: String) -> Bool {
-        IslandVoiceTurn.callTarget(in: text) != nil || ConnectedMemoryEngine.isRequest(text) || savedThoughtText(text) != nil
+        ToolsService.navigationDestination(in: text) != nil
+            || IslandVoiceTurn.callTarget(in: text) != nil || ConnectedMemoryEngine.isRequest(text) || savedThoughtText(text) != nil
             || CommitmentCommand.draft(text) != nil || LocalWeatherRequest.recognizes(text)
             || storage.projectResumeAnswer(messages: messages + [Message(role: "user", content: text)]) != nil
             || storage.answerKnownFact(text) != nil
@@ -1797,6 +1862,8 @@ final class HomeViewModel: ObservableObject {
 
     func didSaveCommitment(scope: String) {
         guard scope == storage.accountScope else { return }
+        LiveActivityService.shared.showToolCard(.init(kind: .completion, line1: "Commitment saved",
+            line2: "Review in Commitments", iconName: "checkmark.circle.fill"))
         messages.append(Message(role: "assistant", content: "Commitment saved. Open Your day → Commitments to set a reminder."))
         messages[messages.count - 1].isPrivateRecall = true
         storage.saveMessages(messages)
@@ -1804,13 +1871,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     private func savedThoughtText(_ input: String) -> String? {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefixes = ["save this thought:", "save a thought:", "save this thought that ", "save a thought that "]
-        let candidate = text.replacingOccurrences(of: #"^(?:hey\s+)?max[,!:]?\s+"#, with: "",
-                                                 options: [.regularExpression, .caseInsensitive])
-        guard let prefix = prefixes.first(where: { candidate.lowercased().hasPrefix($0) }) else { return nil }
-        let value = candidate.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty || value.count > 8_000 ? nil : value
+        IslandVoiceTurn.inlineThought(input)
     }
 
     func openRelatedMemory() {
@@ -1844,6 +1905,34 @@ final class HomeViewModel: ObservableObject {
 
     private func respondToLocalRequest(_ text: String, allowSpeech: Bool) -> Bool {
         guard let index = messages.indices.last, messages[index].role == "user" else { return false }
+        if let destination = ToolsService.navigationDestination(in: text) {
+            let routeTurn = UUID()
+            let scope = storage.accountScope
+            let prompt = messages[index].id
+            turnID = routeTurn
+            directions = nil
+            conversationState = .thinking
+            streamTask = Task { @MainActor [weak self] in
+                let result = await NavigationPreviewService.shared.preview(destination, requestPermission: true)
+                guard let self, !Task.isCancelled, self.turnID == routeTurn, self.storage.accountScope == scope,
+                      self.messages.indices.contains(index), self.messages[index].id == prompt else { return }
+                let reply: Message
+                let spoken: String
+                switch result {
+                case .success(let preview):
+                    let estimate = preview.estimate.map { "\n\($0) by car" } ?? ""
+                    reply = Message(role: "assistant", content: preview.title + estimate)
+                    self.directions = (scope, reply.id, preview.url)
+                    spoken = preview.spoken
+                case .failure(let issue):
+                    reply = Message(role: "assistant", content: issue.rawValue)
+                    spoken = issue.rawValue
+                }
+                self.appendPrivateMemoryReply(reply, userIndex: index)
+                if allowSpeech && self.storage.loadSettings().voiceEnabled { self.playSpeech(spoken) }
+            }
+            return true
+        }
         if let target = IslandVoiceTurn.callTarget(in: text) {
             appendPrivateMemoryReply(Message(role: "assistant", content: "I can help call \(target). Review the call to continue."), userIndex: index)
             phoneCallTarget = target
@@ -1853,8 +1942,14 @@ final class HomeViewModel: ObservableObject {
         if let thought = savedThoughtText(text) {
             let answer: String
             do {
+                guard storage.usesSavedMemory else {
+                    appendPrivateMemoryReply(Message(role: "assistant", content: "Saved Memory is paused. Nothing was saved to Thoughts."), userIndex: index)
+                    return true
+                }
                 try ThoughtStore.shared.save(MaxThought(title: String(thought.prefix(100)), source: "Max chat", transcript: thought),
                                              expectedScope: scope.lowercased())
+                LiveActivityService.shared.showToolCard(.init(kind: .thought, line1: "Thought saved",
+                    line2: "On this device", iconName: "checkmark.circle.fill"))
                 answer = "Saved to Thoughts on this device."
             } catch {
                 answer = "Max couldn’t save this thought. Your words are still in this chat. Try again."
@@ -1898,7 +1993,13 @@ final class HomeViewModel: ObservableObject {
             let answer: String
             var credit: WeatherCredit?
             switch result {
-            case .forecast(let text, let source): answer = text; credit = source
+            case .forecast(let text, let source):
+                answer = text
+                credit = source
+                var weather = ToolCard(kind: .weather, line1: "Local weather",
+                    line2: LiveActivityService.showsVoiceText ? text : "Forecast ready", iconName: "cloud.sun.fill")
+                weather.attributionURL = source.legalURL
+                LiveActivityService.shared.showToolCard(weather)
             case .locationUnavailable: answer = "I couldn’t get your current location. Check Max’s location permission or try again when location is available."
             case .weatherUnavailable: answer = "Apple Weather is unavailable right now. Try again in a moment."
             }
@@ -1910,11 +2011,13 @@ final class HomeViewModel: ObservableObject {
         return true
     }
 
-    private func streamResponse(userText: String, imageData: Data? = nil, allowSpeech: Bool = true) {
+    private func streamResponse(userText: String, imageData: Data? = nil, allowSpeech: Bool = true, spoken: Bool = false) {
+        shareAppVoiceStream = false
         relatedOffer = nil
         if imageData == nil, respondToLocalRequest(userText, allowSpeech: allowSpeech)
             || respondToFollowUps(userText) || respondToPeopleRecall(userText) { return }
         let settings = storage.loadSettings()
+        shareAppVoiceStream = spoken && imageData == nil && !IslandMailSession.shared.hidesInput(userText)
         let thisTurn = UUID(); turnID = thisTurn
         conversationState = .thinking
 
@@ -1923,6 +2026,7 @@ final class HomeViewModel: ObservableObject {
         messages.append(Message(id: streamId, role: "assistant", content: "", isStreaming: true))
 
         var fullText = ""
+        var shareWithWidget = imageData == nil && !IslandMailSession.shared.hidesInput(userText)
 
         // Keep the last 40 messages (20 exchanges) to stay within token limits
         let appHistory = messages.filter { $0.id != streamId && $0.isPrivateRecall != true && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -1945,11 +2049,15 @@ final class HomeViewModel: ObservableObject {
             case .mascotMood:
                 break
             case .memoryReferences(let ids):
+                shareWithWidget = false
+                self.shareAppVoiceStream = false
                 if let index = self.messages.firstIndex(where: { $0.id == streamId }) {
                     let existing = self.messages[index].memoryReferences ?? []
                     self.messages[index].memoryReferences = existing + ids.filter { !existing.contains($0) }
                 }
             case .replaceText(let text):
+                shareWithWidget = false
+                self.shareAppVoiceStream = false
                 fullText = text
                 self.streamingText = ReplyText.display(text)
                 if let index = self.messages.firstIndex(where: { $0.id == streamId }) {
@@ -1978,14 +2086,17 @@ final class HomeViewModel: ObservableObject {
                 self.streamingText = ""
                 self.storage.saveMessages(self.messages)
                 self.archiveCurrentConversation()
-                self.pushToWidget(fullText)
+                if shareWithWidget && !IslandMailSession.shared.hidesInput(fullText) { self.pushToWidget(fullText) }
                 if imageData == nil { self.prepareRelatedMemory(for: userText, messageID: streamId) }
                 if allowSpeech && settings.voiceEnabled && !fullText.isEmpty {
-                    self.playSpeech(fullText, continueListening: true)
+                    self.playSpeech(fullText, continueListening: true, shareReply: self.shareAppVoiceStream)
                 } else {
                     self.conversationState = .idle
                 }
             case .error(let errText):
+                self.shareAppVoiceStream = false
+                LiveActivityService.shared.showToolCard(.init(kind: .failure, line1: "Reply interrupted",
+                    line2: "Open Max to try again", iconName: "exclamationmark.circle"))
                 if errText == ClaudeError.consentRequired.errorDescription {
                     self.showAIPrivacy = true
                 }

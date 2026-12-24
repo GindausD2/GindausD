@@ -157,6 +157,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
         public struct ToolCard: Codable, Hashable {
             public enum Kind: String, Codable, Hashable {
                 case uber, flight, email, call, calendar, directions, news, reminder, weather, thought, alarm, recap, mac, brain
+                case briefing, webSearch, meeting, agent, device, completion, failure, offline, memory
             }
             /// Card type — drives the icon tint and compact trailing icon
             public var kind: Kind
@@ -189,7 +190,12 @@ public struct MaxActivityAttributes: ActivityAttributes {
             public var navigationPreview: UUID? = nil
             public var navigationURL: URL? = nil
             public var callRequestID: UUID? = nil
+            public var awaitingConfirmation: Bool?
+            public var navigationID: UUID?
             public var routeSummary: String?
+            public var routeArrival: Date?
+            public var routeInstruction: String?
+            public var routeAsOf: Date?
             public var attributionURL: URL?
             public var countdownUntil: Date?
             static var navigationDirectory: URL? {
@@ -240,31 +246,79 @@ extension MaxActivityAttributes.ContentState {
         return (0..<macLifetime).contains(now.timeIntervalSince(date))
     }
 
+    /// A single precedence order for the Lock Screen, compact VoiceOver label,
+    /// expanded header and deep link. A tool result can outlive its spoken reply.
     var islandLabel: String {
-        if let thought { return thought.startedAt == nil ? "Review thought" : "Recording thought" }
+        if let thought { return thought.startedAt == nil ? "Review thought" : "Recording" }
         if let camera { return camera.stage.label }
-        if activeVoice { return phase.label }
-        if let card = toolCard {
-            if card.kind == .brain { return "Max Brain" }
-            if card.draft != nil { return "Email draft" }
-            if card.recap != nil { return "Your day" }
-            if let heading = card.taskHeading { return heading }
-            if card.kind == .mac { return "Mac status" }
-            if card.kind == .directions { return "Directions" }
+        if phase == .interrupted { return "Interrupted" }
+        if let card = toolCard { return card.islandStatus }
+        if !activeVoice && emailAlert != nil { return "New mail" }
+        if showsNudge { return "Follow-up" }
+        switch phase {
+        case .idle: return "Ready"
+        case .listening: return "Listening"
+        case .thinking: return "Thinking"
+        case .speaking: return "Speaking"
+        case .interrupted: return "Interrupted"
+        case .ended: return replyID != nil || hasSnippet ? "Reply" : "Ended"
         }
-        if showsNudge { return "Email follow-up" }
-        return statusLabel
     }
 
     var islandSymbol: String {
         if let thought { return thought.startedAt == nil ? "doc.text" : "record.circle" }
         if let camera { return camera.stage.symbol }
+        if phase == .interrupted { return phase.symbolName }
         if activeVoice { return phase == .thinking ? "ellipsis" : phase.symbolName }
         if toolCard?.kind == .mac { return "link" }
+        if toolCard?.reminderStage == .set { return "checkmark.circle.fill" }
+        if toolCard?.awaitingConfirmation == true { return "questionmark.circle" }
         if toolCard != nil || emailAlert != nil { return statusSymbol }
         if showsNudge { return "envelope.badge" }
         if phase == .ended { return "stop.circle" }
         return phase == .idle ? "mic" : phase.symbolName
+    }
+
+    func islandURL(stale: Bool) -> URL? {
+        guard !stale else { return URL(string: "maxapp://island") }
+        if camera != nil { return URL(string: "maxapp://camera") }
+        if thought != nil { return URL(string: "maxapp://island") }
+        if phase != .interrupted, let card = toolCard {
+            if let maps = card.safeMapsURL { return maps }
+            if let draft = card.draft, draft.complete {
+                return URL(string: "maxapp://email-review/\(draft.id.uuidString)")
+            }
+            if let id = card.brainID { return URL(string: "maxapp://brain/\(id.uuidString)") }
+            if let id = card.callRequestID { return URL(string: "maxapp://call/\(id.uuidString)") }
+            if card.recap != nil { return URL(string: "maxapp://day") }
+        }
+        if let id = replyID { return URL(string: "maxapp://island-reply/\(id.uuidString)") }
+        if !activeVoice && toolCard == nil && emailAlert != nil { return URL(string: "maxapp://inbox") }
+        if showsNudge { return URL(string: "maxapp://commitments") }
+        if toolCard != nil { return URL(string: "maxapp://island") }
+        return URL(string: "maxapp://listen?source=island")
+    }
+
+    /// Keep recognition verbatim. Only split a trailing time phrase that is
+    /// actually in the transcript, never infer a date or confirm an action here.
+    var voiceLines: (title: String, detail: String?) {
+        let value = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty {
+            switch phase {
+            case .idle: return ("Tap Max to speak", nil)
+            case .listening: return ("I’m listening", nil)
+            case .thinking: return ("Preparing your reply", nil)
+            case .speaking: return ("Max is speaking", nil)
+            case .interrupted: return ("Tap Max to try again", nil)
+            case .ended: return (replyID != nil ? "Your reply is ready" : "Conversation ended", nil)
+            }
+        }
+        if phase == .listening, let range = value.range(
+            of: #"\s+(?=(?:tomorrow|today|tonight|next (?:week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|at \d{1,2}|in \d+ (?:minutes?|hours?|days?))\b)"#,
+            options: [.regularExpression, .caseInsensitive]) {
+            return (String(value[..<range.lowerBound]), String(value[range.upperBound...]))
+        }
+        return (value, nil)
     }
 
     // Keep private inbox fields and raw drafts out of the cross-process payload.
@@ -276,6 +330,15 @@ extension MaxActivityAttributes.ContentState {
         if var card = toolCard {
             card.line1 = String(card.line1.unicodeScalars.prefix(125))
             card.line2 = String(card.line2.unicodeScalars.prefix(150))
+            if card.draft != nil {
+                // Draft values live only in the authenticated in-memory mail session.
+                copy.snippet = ""
+                card.line1 = "Email draft"
+                card.line2 = ""
+            }
+            card.routeInstruction = card.routeInstruction.map { String($0.unicodeScalars.prefix(100)) }
+            card.routeSummary = card.routeSummary.map { String($0.unicodeScalars.prefix(64)) }
+            card.navigationURL = card.safeMapsURL
             copy.toolCard = card
         }
         func fits(_ state: Self) -> Bool {
@@ -285,5 +348,49 @@ extension MaxActivityAttributes.ContentState {
         if !fits(copy) { copy.toolCard?.line2 = "" }
         if !fits(copy) { copy.toolCard = nil }
         return copy
+    }
+}
+
+extension MaxActivityAttributes.ContentState.ToolCard {
+    var safeMapsURL: URL? {
+        guard kind == .directions, let url = navigationURL,
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "https", parts.host == "maps.apple.com",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.path == "/" || parts.path.isEmpty,
+              let items = parts.queryItems, items.contains(where: { $0.name == "daddr" && $0.value?.isEmpty == false })
+        else { return nil }
+        return url
+    }
+
+    var islandStatus: String {
+        if awaitingConfirmation == true { return "Confirm" }
+        if let draft { return draft.complete ? "Draft ready" : "Drafting" }
+        if let stage = reminderStage { return stage == .set ? "Reminder set" : "Setting…" }
+        switch kind {
+        case .directions: return "Directions"
+        case .reminder: return "Reminder"
+        case .calendar: return "Calendar"
+        case .email: return "Email"
+        case .call: return "Call"
+        case .alarm: return countdownUntil == nil ? "Alarm" : "Timer"
+        case .thought: return "Thought"
+        case .memory: return "Saved to memory"
+        case .brain: return "Max Brain"
+        case .mac: return "MacBook"
+        case .device: return "Devices"
+        case .recap: return "Daily recap"
+        case .weather: return "Weather"
+        case .news: return "News"
+        case .uber: return "Ride"
+        case .flight: return "Flights"
+        case .briefing: return "Briefing"
+        case .meeting: return "Meeting"
+        case .webSearch: return "Search"
+        case .agent: return "Task"
+        case .completion: return "Complete"
+        case .failure: return "Needs attention"
+        case .offline: return "Offline"
+        }
     }
 }

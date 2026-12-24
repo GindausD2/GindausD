@@ -106,6 +106,27 @@ final class IslandMailSession {
             next.receive(raw)
         } else { return nil }
 
+        remember(next, now: now)
+        return (next.card, next.prompt)
+    }
+
+    // The in-app tool uses the same validation and explicit Mail review as voice.
+    // A failed field never falls through to the next field or a mailto: URL.
+    func prepare(to: String, subject: String, body: String, scope: String, now: Date = .now) -> ToolCard? {
+        var next = IslandMail(scope: scope, expires: now.addingTimeInterval(300))
+        next.receive(to)
+        guard next.progress.recipient else { return nil }
+        next.receive(subject)
+        guard next.progress.subject else { return nil }
+        next.receive(body)
+        guard next.progress.complete else { return nil }
+        remember(next, now: now)
+        return next.card
+    }
+
+    func expiration(_ id: UUID) -> Date? { draft?.id == id ? draft?.expires : nil }
+
+    private func remember(_ next: IslandMail, now: Date) {
         draft = next
         expiry?.cancel()
         let id = next.id
@@ -116,7 +137,6 @@ final class IslandMailSession {
             self?.reset()
             LiveActivityService.shared.clearDraft(id)
         }
-        return (next.card, next.prompt)
     }
 
     func hidesInput(_ text: String) -> Bool {
