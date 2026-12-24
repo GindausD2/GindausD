@@ -46,6 +46,7 @@ struct MaxApp: App {
                     let service = LiveActivityService.shared
                     while !Task.isCancelled, authService.currentUser?.id == user.id {
                         service.refreshFollowUps()
+                        await BrainHost.refresh(scope: StorageService.shared.accountScope)
                         await service.refreshMac()
                         do { try await Task.sleep(for: .seconds(90)) } catch { return }
                     }
@@ -59,6 +60,8 @@ struct MaxApp: App {
                     switch url.host {
                     case "listen":
                         MaxShortcutRequest.enqueue(url.query == "source=island" ? .islandTalk : .voice)
+                    case "brain":
+                        if let id = UUID(uuidString: url.lastPathComponent) { MaxShortcutRequest.enqueue(.brain(id)) }
                     case "island-reply":
                         if let id = UUID(uuidString: url.lastPathComponent) { MaxShortcutRequest.enqueue(.reply(id)) }
                     case "type":
@@ -116,6 +119,7 @@ struct MaxApp: App {
         // ── Background task: refresh staleDate + check emails every ~4 hours
         .backgroundTask(.appRefresh(kLiveActivityRefreshID)) {
             await LiveActivityService.shared.refreshStaleDate()
+            await BrainHost.refresh(scope: StorageService.shared.accountScope)
             await EmailMonitorService.shared.checkAndNotify()
             scheduleBackgroundRefresh()
         }

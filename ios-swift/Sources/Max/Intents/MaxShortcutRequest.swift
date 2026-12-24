@@ -4,7 +4,8 @@ import Foundation
 /// Requests never bypass Home's access gate or start a microphone in the background.
 @MainActor
 enum MaxShortcutRequest {
-    enum Action: Equatable { case voice, islandTalk, reply(UUID), island, camera, saveThought, type, call(UUID), email(UUID), day, commitments }
+    enum Action: Equatable { case voice, islandTalk, brain(UUID), reply(UUID), island, camera, saveThought, type, call(UUID), email(UUID), day, commitments }
+    private static let brainKey = "max.pendingBrainReview"
     private static let directKey = "max.pendingDirectVoice"
     private static let replyKey = "max.pendingIslandReply"
     private static let voiceKey = "max.pendingVoiceActivation"
@@ -22,6 +23,7 @@ enum MaxShortcutRequest {
     static func enqueue(_ action: Action, defaults: UserDefaults = .standard, notify: Bool = true, now: Date = Date()) {
         clear(defaults: defaults)
         switch action {
+        case .brain(let id): defaults.set(id.uuidString, forKey: brainKey)
         case .islandTalk: defaults.set(true, forKey: directKey)
         case .reply(let id): defaults.set(id.uuidString, forKey: replyKey)
         case .voice: defaults.set(true, forKey: voiceKey)
@@ -47,6 +49,7 @@ enum MaxShortcutRequest {
         }
         let action: Action?
         if defaults.bool(forKey: voiceKey) { action = .voice }
+        else if let raw = defaults.string(forKey: brainKey), let id = UUID(uuidString: raw) { action = .brain(id) }
         else if defaults.bool(forKey: directKey) { action = .islandTalk }
         else if let raw = defaults.string(forKey: replyKey), let id = UUID(uuidString: raw) { action = .reply(id) }
         else if defaults.bool(forKey: islandKey) { action = .island }
@@ -69,6 +72,7 @@ enum MaxShortcutRequest {
     }
 
     private static func clear(defaults: UserDefaults) {
+        defaults.removeObject(forKey: brainKey)
         defaults.removeObject(forKey: directKey)
         defaults.removeObject(forKey: replyKey)
         defaults.removeObject(forKey: voiceKey)

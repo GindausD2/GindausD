@@ -111,21 +111,6 @@ struct Note: Identifiable, Codable {
     }
 }
 
-// MARK: - UserMemory
-
-struct UserMemory: Codable, Identifiable {
-    var key: String
-    var value: String
-    var updatedAt: Date
-    var recordID: String? = nil
-    var project: String? = nil
-    var source: String? = nil
-    var revisions: [FactRevision]? = nil
-
-    var id: String { recordID ?? "legacy:" + key }
-    var scopeLabel: String { project ?? "Personal" }
-}
-
 // MARK: - PlaceVisit
 
 struct PlaceVisit: Identifiable, Codable {

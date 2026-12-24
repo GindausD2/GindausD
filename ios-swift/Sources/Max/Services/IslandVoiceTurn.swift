@@ -205,6 +205,8 @@ final class IslandVoiceTurn {
             }
         }
         if screen == nil, let filter = IslandDay.filter(question) {
+            if filter != .completed { BrainHost.observe(.open, scope: scope) }
+            if filter != .open { BrainHost.observe(.completed, scope: scope) }
             let day = try IslandDay.load(scope: scope, today: question.lowercased().contains("today"))
             LiveActivityService.shared.showToolCard(day.summary(filter, titles: LiveActivityService.showsVoiceText))
             return day.response(filter)
@@ -316,10 +318,14 @@ final class IslandVoiceTurn {
 
                 let mail = screen == nil && !awaitingConfirmation
                     ? IslandMailSession.shared.respond(question, scope: scope) : nil
-                await activity.showIslandTurn(.thinking, mail == nil ? question : "", clearCard: true)
+                let brain = screen == nil && mail == nil && !awaitingConfirmation
+                    ? BrainHost.resolve(question, scope: scope) : nil
+                await activity.showIslandTurn(.thinking, mail == nil && brain == nil ? question : "", clearCard: true)
                 try check()
                 let reply: String
-                if let mail {
+                if let brain {
+                    reply = try BrainHost.offer(brain, scope: scope)
+                } else if let mail {
                     if let card = mail.0 { activity.showToolCard(card) }
                     reply = mail.1
                 } else {
@@ -328,7 +334,7 @@ final class IslandVoiceTurn {
                 try check()
                 guard !reply.isEmpty else { throw ClaudeError.invalidResponse }
                 lastReply = reply
-                if screen == nil, mail == nil, IslandDay.filter(question) == nil, promise == nil,
+                if screen == nil, mail == nil, brain == nil, IslandDay.filter(question) == nil, promise == nil,
                    !awaitingConfirmation, Self.relativeReminder(question) == nil {
                     history.append(Message(role: "user", content: question))
                     history.append(Message(role: "assistant", content: reply))
@@ -360,7 +366,7 @@ final class IslandVoiceTurn {
                 }
                 try check()
                 if (lastUpdate == nil || voice.playbackNotice != nil) && !awaitingConfirmation { break }
-                if mail?.0?.draft?.complete == true { break }
+                if brain != nil || mail?.0?.draft?.complete == true { break }
                 if settings.continuousConversation == false && !awaitingConfirmation && mail?.0?.draft?.complete != false { break }
             }
             try check()
@@ -509,22 +515,4 @@ final class IslandVoiceTurn {
         return UInt8((min(1, max(0, level)) * 10).rounded())
     }
 
-}
-
-/// Bound a single question; do not start a microphone again when a timeout fires.
-struct IslandQuestionEndpoint {
-    private var lastText = ""
-    private var lastChange = Duration.zero
-    private var lastSound: Duration?
-
-    mutating func finished(text: String, elapsed: Duration, initialSilence: Duration = .seconds(9),
-                           inputLevel: CGFloat? = nil) -> Bool {
-        if let inputLevel, inputLevel.isFinite, inputLevel >= SpeechQuietWindow.speech { lastSound = elapsed }
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean != lastText { lastText = clean; lastChange = elapsed }
-        if elapsed >= .seconds(25) { return true }
-        if clean.isEmpty { return elapsed >= initialSilence }
-        return SpeechQuietWindow.ready(stable: elapsed - lastChange,
-                                       sinceSound: lastSound.map { elapsed - $0 }, level: inputLevel)
-    }
 }

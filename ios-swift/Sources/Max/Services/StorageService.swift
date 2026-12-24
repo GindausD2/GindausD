@@ -97,6 +97,16 @@ final class StorageService {
 
     func setMemoryEnabled(_ enabled: Bool, accountScope expected: String) {
         guard accountScope == expected else { return }
+        if !enabled {
+            BrainHost.clearSession(scope: expected)
+            if let store = try? BrainHost.vault(expected, management: true) {
+                try? store.edit(at: Date()) {
+                    $0.proactive = false
+                    $0.learnPatterns = false
+                    $0.consolidate(at: Date())
+                }
+            }
+        }
         var settings = loadSettings(); settings.memoryEnabled = enabled; saveSettings(settings)
     }
 
@@ -391,7 +401,12 @@ final class StorageService {
     }
 
     func clearMemories() {
-        _ = writeFacts(FactLedger(facts: [], transcriptCutoff: Date(), generation: UUID()))
+        let ids = recallFacts().map { "fact:" + $0.id }
+        if writeFacts(FactLedger(facts: [], transcriptCutoff: Date(), generation: UUID())) {
+            _ = updateConnectedMemory(scope: accountScope) { graph in
+                for id in ids { graph.removeReferences(to: id) }
+            }
+        }
     }
 
     func updateFact(id: String, value: String, accountScope expected: String) -> Bool {
@@ -521,6 +536,7 @@ final class StorageService {
         guard cards.contains(where: { $0.id == id }) else { return false }
         cards.removeAll { $0.id == id }
         saveMemoryCards(cards)
+        _ = updateConnectedMemory(scope: accountScope) { $0.removeReferences(to: "card:" + id) }
         return true
     }
 
@@ -661,6 +677,7 @@ final class StorageService {
     // MARK: - Clear All
 
     func clearAll() {
+        BrainHost.erase(scope: accountScope)
         removeData(for: "max:lifeEvents")
         removeData(for: "max:connectedMemory")
         removeData(for: "max:priorities")

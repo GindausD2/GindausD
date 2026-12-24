@@ -114,11 +114,13 @@ export function maxStream(upstream, tools, signal, mascot = false) {
         }
         if (chunk.done && !done) throw Error('Incomplete stream');
       }
+      // Do not turn missing arguments or a missing first block into a valid action.
+      if ([...calls.keys()].some(index => index >= calls.size)) throw Error('Missing tool block');
       if (!['stop', 'tool_calls'].includes(finish) || (finish === 'stop' && calls.size) || (finish === 'tool_calls' && !calls.size)) throw Error('Incomplete reply');
       if (prefix) yield textEvent(prefix);
       // Validate all calls first, then serialize blocks for the native parser.
       const completed = [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => {
-        const input = JSON.parse(call.arguments || '{}');
+        const input = JSON.parse(call.arguments);
         if (!call.id.trim() || ids.has(call.id) || !allowed.has(call.name) || !input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid tool call');
         ids.add(call.id);
         return { ...call, arguments: JSON.stringify(input) };

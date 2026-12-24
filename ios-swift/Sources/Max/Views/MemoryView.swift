@@ -16,6 +16,7 @@ struct MemoryView: View {
     @State private var editing: SavedMemoryTarget?
     @State private var memoryEnabled = true
     @State private var showLifeMemory = false
+    @State private var brainVisit: BrainVisit?
     private let storage = StorageService.shared
 
     init(initialFactID: String? = nil) { self.initialFactID = initialFactID }
@@ -25,7 +26,11 @@ struct MemoryView: View {
             CompanionCanvas()
             VStack(spacing: 0) {
                 CompanionSheetHeader(title: "Memory", onClose: { dismiss() }, onAdd: { chooseAdd = true })
-                Button { showLifeMemory = true } label: { Label("Life Memory timeline", systemImage: "calendar.badge.clock") }.padding(.vertical, 8)
+                HStack(spacing: 18) {
+                    Button { showLifeMemory = true } label: { Label("Life Memory timeline", systemImage: "calendar.badge.clock") }
+                    Button { brainVisit = BrainVisit(scope: accountScope) } label: { Label("Max Brain", systemImage: "brain") }
+                }.padding(.vertical, 8)
+                    .sheet(item: $brainVisit) { BrainView(visit: $0) }
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("Use saved memory", isOn: Binding(get: { memoryEnabled }, set: { enabled in
                         guard storage.accountScope == accountScope else { return }

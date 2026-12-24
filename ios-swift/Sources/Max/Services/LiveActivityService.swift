@@ -155,6 +155,16 @@ final class LiveActivityService: ObservableObject {
         currentActivity?.activityState == .active || currentActivity?.activityState == .stale
     }
 
+    // A preview never writes a message, changes tools, confirms an action or starts audio.
+    func previewAnswer(_ text: String, scope: String) {
+        guard !Task.isCancelled, Self.showsVoiceText, hasActiveIsland, currentState.phase == .thinking,
+              currentState.isVoiceSession == true, !currentState.hasCard, AuthService.shared.currentUser?.id == scope,
+              StorageService.shared.allowsCloudAI(scope: scope) else { return }
+        var state = currentState
+        state.snippet = String(text.unicodeScalars.prefix(160))
+        if state != currentState { push(state) }
+    }
+
     /// Replace an unrelated standby card and await delivery before the intent can suspend.
     func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "",
                         level: UInt8? = nil, clearCard: Bool = false, isStatus: Bool = false,

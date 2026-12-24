@@ -156,7 +156,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
         /// A compact card displayed in the Dynamic Island after a tool action completes.
         public struct ToolCard: Codable, Hashable {
             public enum Kind: String, Codable, Hashable {
-                case uber, flight, email, call, calendar, directions, news, reminder, weather, thought, alarm, recap, mac
+                case uber, flight, email, call, calendar, directions, news, reminder, weather, thought, alarm, recap, mac, brain
             }
             /// Card type — drives the icon tint and compact trailing icon
             public var kind: Kind
@@ -183,6 +183,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
                 public var doneTitle: String?
             }
 
+            public var brainID: UUID?
             public var draft: DraftProgress?
             public var recap: Recap?
             public var navigationPreview: UUID? = nil
@@ -244,6 +245,7 @@ extension MaxActivityAttributes.ContentState {
         if let camera { return camera.stage.label }
         if activeVoice { return phase.label }
         if let card = toolCard {
+            if card.kind == .brain { return "Max Brain" }
             if card.draft != nil { return "Email draft" }
             if card.recap != nil { return "Your day" }
             if let heading = card.taskHeading { return heading }

@@ -199,7 +199,7 @@ private struct IslandDetails: View {
             content.frame(maxWidth: .infinity, alignment: .leading)
             if showCameraPreview && state.isVoiceSession == true && (state.phase != .listening || state.thought != nil) {
                 StopMaxVoiceButton()
-            } else if let id = state.replyID, !state.hasCard,
+            } else if let id = state.replyID, state.toolCard?.brainID == nil, state.thought == nil, state.camera == nil,
                       let url = URL(string: "maxapp://island-reply/\(id.uuidString)") {
                 Link("Read", destination: url).font(.caption.weight(.semibold))
                     .foregroundStyle(glacier).frame(minWidth: 44, minHeight: 44)
@@ -221,7 +221,15 @@ private struct IslandDetails: View {
             } else if let camera = state.camera {
                 if showCameraPreview { cameraDetails(camera) }
             } else if let card = state.toolCard {
-                if let draft = card.draft {
+                if let id = card.brainID, let url = URL(string: "maxapp://brain/\(id.uuidString)") {
+                    Link(destination: url) {
+                        HStack {
+                            Text(card.line2).font(.subheadline).lineLimit(2)
+                            Spacer()
+                            Text("Review").font(.caption.bold()).foregroundStyle(glacier)
+                        }.frame(minHeight: 44)
+                    }.accessibilityLabel("Review in Max Brain")
+                } else if let draft = card.draft {
                     draftDetails(draft)
                 } else if let recap = card.recap {
                     recapDetails(recap)

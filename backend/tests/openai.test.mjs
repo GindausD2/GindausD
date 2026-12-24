@@ -86,3 +86,15 @@ test('opt-in mascot metadata is separated from fragmented spoken and displayed t
   assert.match(await stream(textStream('Ordinary reply'), true, true), /Ordinary reply/);
   assert.match(await stream(textStream('[mood:calm] Hello'), false, false), /\[mood:calm\]/);
 });
+
+test('a missing tool block or missing argument stream cannot become an action', async () => {
+  for (const part of [
+    { index: 1, id: 'a', function: { name: 'get_datetime', arguments: '{}' } },
+    { index: 0, id: 'a', function: { name: 'save_note' } }
+  ]) {
+    const raw = frame(chunk({ tool_calls: [part] })) + frame(chunk({}, 'tool_calls')) + frame('[DONE]');
+    const result = await stream(raw, true);
+    assert.match(result, /event: error/);
+    assert.doesNotMatch(result, /content_block_start|message_stop/);
+  }
+});

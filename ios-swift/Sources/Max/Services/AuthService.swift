@@ -35,6 +35,7 @@ final class AuthService: ObservableObject {
             let scope = currentUser?.storageScope ?? "signed-out"
             let changedScope = scope != StorageService.shared.accountScope
             if changedScope {
+                BrainHost.clearSession(scope: StorageService.shared.accountScope)
                 CommitmentStore.shared.deactivate(scope: StorageService.shared.accountScope)
                 let ids = StorageService.shared.loadReminders().map(\.id) + [BriefingService.notificationID]
                 UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
@@ -306,6 +307,7 @@ final class AuthService: ObservableObject {
                 return details?["error"] ?? "Account deletion is temporarily unavailable."
             }
 
+            BrainHost.erase(scope: accountID)
             try? ThoughtStore.shared.removeLocal(scope: accountID.lowercased())
             try? CommitmentStore.shared.erase(scope: accountID)
 

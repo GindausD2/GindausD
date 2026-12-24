@@ -278,6 +278,7 @@ struct HomeView: View {
                 selectedPhone = nil
                 showContactPicker = false
                 viewModel.phoneCallTarget = nil
+                viewModel.brainVisit = nil
                 privateReply = nil
                 islandMail = nil
                 islandDay = false
@@ -393,6 +394,7 @@ struct HomeView: View {
             .sheet(item: $viewModel.connectedRequest) { request in
                 ConnectedMemoryView(request: request)
             }
+            .sheet(item: $viewModel.brainVisit) { BrainView(visit: $0) }
             .sheet(item: $viewModel.commitmentReview) { review in
                 CommitmentEditor(review: review) { viewModel.didSaveCommitment(scope: review.scope) }
             }
@@ -465,6 +467,12 @@ struct HomeView: View {
             IslandVoiceTurn.shared.cancel()
             openTextEntry()
             viewModel.continueFromIsland()
+            return
+        }
+        if case .brain(let id) = action {
+            IslandVoiceTurn.shared.cancel()
+            viewModel.brainVisit = BrainHost.take(id, scope: StorageService.shared.accountScope)
+            if viewModel.brainVisit == nil { islandNotice = "This review expired. Open Max Brain and try again." }
             return
         }
         if case .reply(let id) = action {
@@ -1223,6 +1231,7 @@ final class HomeViewModel: ObservableObject {
         let notice: String?
     }
     @Published var thoughtDraft: ThoughtDraft?
+    @Published var brainVisit: BrainVisit?
     @Published var commitmentReview: CommitmentReview?
     @Published var connectedRequest: ConnectedMemoryRequest?
     struct RelatedOffer {
@@ -1404,6 +1413,12 @@ final class HomeViewModel: ObservableObject {
     func sendTextMessage(imageData: Data? = nil) -> Bool {
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || imageData != nil, conversationState == .idle, !isDictating, !isTranscribing, !startingVoice else { return false }
+        if imageData == nil, let request = BrainHost.resolve(text, scope: storage.accountScope) {
+            inputText = ""
+            prefersTextReplyForDraft = false
+            brainVisit = BrainVisit(scope: storage.accountScope, command: request)
+            return true
+        }
         let local = imageData == nil && isLocalRequest(text)
         guard local || reviewCloudAIIfNeeded() else { return false }
         let allowSpeech = !prefersTextReplyForDraft
@@ -1536,6 +1551,7 @@ final class HomeViewModel: ObservableObject {
         phoneCallTarget = nil
         capturingThought = false
         thoughtDraft = nil
+        brainVisit = nil
         commitmentReview = nil
         FactApproval.shared.cancel()
         LifeMemoryApproval.shared.cancel()
@@ -1680,6 +1696,11 @@ final class HomeViewModel: ObservableObject {
                 inputText += (inputText.isEmpty ? "" : " ") + transcription
                 prefersTextReplyForDraft = true
                 dictationError = notice
+                return
+            }
+            if let request = BrainHost.resolve(transcription, scope: scope) {
+                continuousActive = false
+                brainVisit = BrainVisit(scope: scope, command: request)
                 return
             }
             guard isLocalRequest(transcription) || reviewCloudAIIfNeeded() else {

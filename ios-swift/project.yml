@@ -22,6 +22,7 @@ targets:
     sources:
       - path: Sources/Max
       - path: Sources/MaxThoughts
+      - path: Sources/MaxBrain
       - path: Sources/SharedBrand
     configFiles:
       Debug: Configuration/Public.xcconfig
@@ -89,7 +90,7 @@ targets:
   MaxWatch:
     type: application
     platform: watchOS
-    sources: [Sources/MaxWatch, Sources/MaxThoughts]
+    sources: [Sources/MaxWatch, Sources/MaxThoughts, Sources/MaxBrain]
     dependencies:
       - target: MaxWatchWidget
         embed: true
@@ -133,6 +134,7 @@ targets:
     platform: macOS
     sources:
       - Sources/MaxMac
+      - Sources/MaxBrain
       - Sources/MaxThoughts
       - Sources/SharedBrand
       - Sources/Max/Components/MaxLogoView.swift

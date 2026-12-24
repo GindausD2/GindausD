@@ -205,11 +205,11 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
                                 let start = ContinuousClock().now
                                 do { try await Task.sleep(for: SpeechQuietWindow.early) } catch { return }
                                 guard let self, self.recognitionID == thisRecognition, self.isRecording else { return }
-                                let now = ContinuousClock().now
-                                if !SpeechQuietWindow.ready(stable: start.duration(to: now),
-                                    sinceSound: self.lastSound?.duration(to: now), level: self.inputLevel) {
-                                    do { try await ContinuousClock().sleep(until: start.advanced(by: .seconds(2))) }
-                                    catch { return }
+                                while self.recognitionID == thisRecognition && self.isRecording {
+                                    let now = ContinuousClock().now
+                                    if SpeechQuietWindow.ready(stable: start.duration(to: now),
+                                        sinceSound: self.lastSound?.duration(to: now), level: self.inputLevel) { break }
+                                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                                 }
                                 guard self.recognitionID == thisRecognition, self.isRecording, !Task.isCancelled else { return }
                                 self.onUtteranceEnd?()
@@ -685,21 +685,5 @@ private enum VoiceError: LocalizedError {
         case .speechDenied: return "Allow speech recognition in iPhone Settings to talk to Max."
         case .unavailable: return "Speech recognition is unavailable right now. Please type your message."
         }
-    }
-}
-
-
-
-// A stable transcript alone cannot distinguish a soft pause from recognition lag.
-// Shorten the old two-second window only after a measured transition to quiet.
-enum SpeechQuietWindow {
-    static let speech: CGFloat = 0.20
-    static let early = Duration.milliseconds(1250)
-
-    static func ready(stable: Duration, sinceSound: Duration?, level: CGFloat?) -> Bool {
-        if stable >= .seconds(2) { return true }
-        guard stable >= early, let sinceSound, sinceSound >= early,
-              let level, level.isFinite, (0...0.12).contains(level) else { return false }
-        return true
     }
 }

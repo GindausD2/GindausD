@@ -1,7 +1,28 @@
 // swift-tools-version: 5.9
 import PackageDescription
+import Foundation
 
-let package = Package(
+// On Apple hosts the original app and extension products are the default.
+#if os(Linux)
+let coreOnly = true
+#else
+let coreOnly = ProcessInfo.processInfo.environment["MAX_BRAIN_ONLY"] == "1"
+#endif
+
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let otherTests = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Tests").path))?
+    .filter { $0 != "ConnectedMemoryTests.swift" } ?? []
+
+let package = coreOnly ? Package(
+    name: "MaxBrain",
+    platforms: [.iOS("18.0"), .macOS(.v14), .watchOS("11.0")],
+    targets: [
+        .target(name: "MaxBrain", path: "Sources/MaxBrain"),
+        .testTarget(name: "BrainTests", dependencies: ["MaxBrain"], path: "BrainTests"),
+        .testTarget(name: "GraphTests", dependencies: ["MaxBrain"], path: "Tests", exclude: otherTests,
+                    sources: ["ConnectedMemoryTests.swift"], swiftSettings: [.define("MAX_BRAIN_CORE")])
+    ]
+) : Package(
     name: "Max",
     platforms: [
         .iOS(.v17)
@@ -35,9 +56,10 @@ let package = Package(
         .executableTarget(
             name: "Max",
             dependencies: [.product(name: "Supabase", package: "supabase-swift")],
-            path: "Sources/Max",
+            path: "Sources",
+            sources: ["Max", "MaxThoughts", "MaxBrain", "SharedBrand"],
             resources: [
-                .process("Resources")
+                .process("Max/Resources")
             ],
             swiftSettings: [
                 .enableUpcomingFeature("BareSlashRegexLiterals"),

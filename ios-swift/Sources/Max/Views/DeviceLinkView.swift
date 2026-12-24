@@ -9,19 +9,11 @@ final class DeviceLinkService: NSObject, ObservableObject {
 
     @Published var watchPaired: Bool = false
     @Published var watchReachable: Bool = false
-    @Published var iCloudEnabled: Bool = false
+    @Published var syncMessage = ""
+    @Published var syncing = false
 
     private override init() {
         super.init()
-        checkiCloud()
-        pullFromiCloud()
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(iCloudDidChange),
-            name: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
-            object: NSUbiquitousKeyValueStore.default
-        )
-        NSUbiquitousKeyValueStore.default.synchronize()
         if WCSession.isSupported() {
             let s = WCSession.default
             s.delegate = self
@@ -29,50 +21,24 @@ final class DeviceLinkService: NSObject, ObservableObject {
         }
     }
 
-    func checkiCloud() {
-        iCloudEnabled = FileManager.default.ubiquityIdentityToken != nil
-    }
-
-    func enableiCloudSync() {
-        let storage = StorageService.shared
-        let kv = NSUbiquitousKeyValueStore.default
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(storage.loadSettings()) {
-            kv.set(data, forKey: "max:settings")
+    func syncPad(remove: Bool = false) {
+        guard !syncing else { return }
+        syncing = true
+        let scope = StorageService.shared.accountScope
+        syncMessage = ""
+        Task { @MainActor in
+            defer { syncing = false }
+            do {
+                let result: String
+                if remove {
+                    try await BrainDeviceSync.remove(scope)
+                    result = "Snapshot removed."
+                } else { result = try await BrainDeviceSync.sync(scope) }
+                if StorageService.shared.accountScope == scope { syncMessage = result }
+            } catch {
+                syncMessage = "Couldn’t sync. Check iCloud and account access. Conflicting versions need review."
+            }
         }
-        if let data = try? encoder.encode(storage.loadMemoryCards()) {
-            kv.set(data, forKey: "max:memorycards")
-        }
-        if let data = try? encoder.encode(storage.loadMessages()) {
-            kv.set(data, forKey: "max:messages")
-        }
-        kv.synchronize()
-        iCloudEnabled = true
-    }
-
-    func pullFromiCloud() {
-        guard FileManager.default.ubiquityIdentityToken != nil else { return }
-        let kv = NSUbiquitousKeyValueStore.default
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let data = kv.data(forKey: "max:settings"),
-           let settings = try? decoder.decode(AppSettings.self, from: data) {
-            StorageService.shared.saveSettings(settings)
-        }
-        if let data = kv.data(forKey: "max:memorycards"),
-           let cards = try? decoder.decode([MemoryCard].self, from: data) {
-            StorageService.shared.saveMemoryCards(cards)
-        }
-        if let data = kv.data(forKey: "max:messages"),
-           let messages = try? decoder.decode([Message].self, from: data) {
-            StorageService.shared.saveMessages(messages)
-        }
-        iCloudEnabled = true
-    }
-
-    @objc private func iCloudDidChange(_ notification: Notification) {
-        pullFromiCloud()
     }
 }
 
@@ -105,6 +71,8 @@ struct DeviceLinkView: View {
     @ObservedObject private var island = LiveActivityService.shared
     @StateObject private var linkService = DeviceLinkService.shared
 
+    @State private var syncOptions = false
+    @State private var removeSnapshot = false
     private let violet = Color(hex: "#7C3AED")
 
     var body: some View {
@@ -159,10 +127,22 @@ struct DeviceLinkView: View {
                                 icon: "ipad",
                                 iconColor: Color(hex: "#10B981"),
                                 name: "iPad",
-                                description: "Sync your memories and settings to iPad",
-                                status: linkService.iCloudEnabled ? .connected : .available,
-                                action: { linkService.enableiCloudSync() }
+                                description: "Review private iCloud sync options",
+                                status: .available,
+                                action: { syncOptions = true }
                             )
+                            .confirmationDialog("Sync memory cards, appearance and current nonprivate chat with this Max account in private iCloud? If only one side changed, its cards replace the unchanged copy. Imported chat goes to History.", isPresented: $syncOptions, titleVisibility: .visible) {
+                                Button("Sync now") { linkService.syncPad() }
+                                Button("Remove iCloud snapshot", role: .destructive) { removeSnapshot = true }
+                            }
+                            .alert("Remove the iPad snapshot from iCloud?", isPresented: $removeSnapshot) {
+                                Button("Remove", role: .destructive) { linkService.syncPad(remove: true) }
+                                Button("Cancel", role: .cancel) {}
+                            }
+                            if linkService.syncing { ProgressView() }
+                            if !linkService.syncMessage.isEmpty {
+                                Text(linkService.syncMessage).font(.caption)
+                            }
                             deviceRow(
                                 icon: "applewatch",
                                 iconColor: Color(hex: "#7C3AED"),

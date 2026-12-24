@@ -58,7 +58,8 @@ final class IslandExperienceTests: XCTestCase {
         var noisy = IslandQuestionEndpoint()
         XCTAssertFalse(noisy.finished(text: "Go", elapsed: .zero, inputLevel: 0.6))
         XCTAssertFalse(noisy.finished(text: "Go", elapsed: .milliseconds(1300), inputLevel: 0.6))
-        XCTAssertTrue(noisy.finished(text: "Go", elapsed: .seconds(2), inputLevel: 0.6))
+        XCTAssertFalse(noisy.finished(text: "Go", elapsed: .seconds(2), inputLevel: 0.6))
+        XCTAssertTrue(noisy.finished(text: "Go", elapsed: .seconds(5), inputLevel: 0.6))
     }
 
     @MainActor func testLocalRequestRoutingAndSpeechLimit() {

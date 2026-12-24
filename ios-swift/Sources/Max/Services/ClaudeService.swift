@@ -418,11 +418,24 @@ final class ClaudeService: ReplyStreaming {
         let session = try await AuthService.shared.managedSession()
         guard session.userID == scope else { throw ClaudeError.signInRequired }
         var answer = ""
+        var lastPreview: ContinuousClock.Instant?
+        let clock = ContinuousClock()
         try await streamMessageInternal(sessionToken: session.token, accountScope: scope,
             messages: history + [Message(role: "user", content: question)], imageData: imageData, conversationHistory: [],
             round: 0, island: true) { chunk in
-                if case .text(let delta) = chunk { answer += delta }
-                if case .resetReply = chunk { answer = "" }
+                if case .text(let delta) = chunk {
+                    answer += delta
+                    if imageData == nil, LiveActivityService.showsVoiceText, answer.utf8.count >= 24,
+                       lastPreview.map({ $0.duration(to: clock.now) >= .milliseconds(1400) }) ?? true {
+                        lastPreview = clock.now
+                        LiveActivityService.shared.previewAnswer(ReplyText.display(answer, streaming: true), scope: scope)
+                    }
+                }
+                if case .resetReply = chunk {
+                    if lastPreview != nil { LiveActivityService.shared.previewAnswer("", scope: scope) }
+                    answer = ""
+                    lastPreview = nil
+                }
                 if case .replaceText(let replacement) = chunk { answer = replacement }
             }
         return ReplyText.display(answer)

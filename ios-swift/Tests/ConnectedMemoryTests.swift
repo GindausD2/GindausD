@@ -1,6 +1,10 @@
 import Foundation
 import XCTest
+#if MAX_BRAIN_CORE
+@testable import MaxBrain
+#else
 @testable import Max
+#endif
 
 final class ConnectedMemoryTests: XCTestCase {
     private func source(_ id: String, _ title: String, _ excerpt: String, date: Date) -> ConnectedSource {
@@ -59,6 +63,7 @@ final class ConnectedMemoryTests: XCTestCase {
         XCTAssertEqual(ConnectedMemoryEngine.search("Customer retention?", sources: [idea], state: state).map(\.id), ["a"])
     }
 
+    #if !MAX_BRAIN_CORE
     @MainActor
     func testCurrentAccountAndDeletedOriginalSources() throws {
         let store = StorageService.shared
@@ -83,4 +88,5 @@ final class ConnectedMemoryTests: XCTestCase {
         XCTAssertFalse(ConnectedMemoryIndex.records(scope: account).contains { $0.id == key })
         XCTAssertNil(store.connectedMemoryState(scope: account)?.links[key])
     }
+    #endif
 }

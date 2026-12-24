@@ -1,7 +1,7 @@
 name: Verify Max V1
 on:
   push:
-    branches: [main, 'codex/max-v1-app-review', 'codex/max-v3-testflight-camera', 'codex/max-v2-advanced-memory', 'codex/max-testflight-combined']
+    branches: [main, 'codex/max-brain', 'codex/max-v1-app-review', 'codex/max-v3-testflight-camera', 'codex/max-v2-advanced-memory', 'codex/max-testflight-combined']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -180,6 +180,8 @@ jobs:
         run: |
           swiftc Sources/MaxMac/MeetingAudioTimeline.swift scripts/MeetingAudioTimelineRegression.swift -o "$RUNNER_TEMP/max-meeting-timeline"
           "$RUNNER_TEMP/max-meeting-timeline"
+      - name: Run shared Max Brain and Connected Memory tests
+        run: MAX_BRAIN_ONLY=1 swift test
       - name: Verify Mac window text recognition
         run: |
           xcrun swiftc Sources/MaxMac/WindowTextRecognition.swift scripts/WindowTextRecognitionRegression.swift -o "$RUNNER_TEMP/max-window-text"

@@ -43,10 +43,15 @@ struct ThoughtsView: View {
         _captureRequested = captureRequested
     }
 
+    @State private var showBrain = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Your Space").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                #if os(watchOS)
+                Button("Max Brain") { showBrain = true }
+                    .sheet(isPresented: $showBrain) { BrainPeerView() }
+                #endif
                 Text("Thoughts").font(.headline).accessibilityAddTraits(.isHeader)
                 Button(action: openEditor) {
                     Label("Save a thought", systemImage: "mic")
