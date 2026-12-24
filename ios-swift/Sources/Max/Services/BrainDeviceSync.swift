@@ -92,8 +92,9 @@ enum BrainDeviceSync {
         let record: CKRecord
         let existing: Data?
         do {
-            record = try await database.record(for: id)
-            guard let data = record.encryptedValues["snapshot"] as? Data else { throw BrainError.corrupt }
+            let fetched = try await database.record(for: id)
+            guard let data = fetched.encryptedValues["snapshot"] as? Data else { throw BrainError.corrupt }
+            record = fetched
             existing = data
         } catch let error as CKError where error.code == .unknownItem {
             record = CKRecord(recordType: "MaxPadSnapshot", recordID: id)
