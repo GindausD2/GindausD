@@ -2,6 +2,8 @@
 import XCTest
 import SwiftUI
 import UIKit
+import MapKit
+import UserNotifications
 @testable import Max
 
 /// These are component tests. They exercise the widget's SwiftUI views, not the
@@ -10,6 +12,39 @@ import UIKit
 final class IslandSnapshotTests: XCTestCase {
     private typealias State = MaxActivityAttributes.ContentState
     private typealias Card = State.ToolCard
+
+    func testConfirmedReminderRoundTrip() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("MaxIslandTest-") == true else {
+            throw XCTSkip("Notification check requires a fresh disposable simulator.")
+        }
+        let center = UNUserNotificationCenter.current()
+        guard try await center.requestAuthorization(options: [.provisional, .alert, .sound]) else {
+            throw XCTSkip("Provisional notifications unavailable on this simulator.")
+        }
+        let store = StorageService.shared
+        let before = store.accountScope
+        let scope = "island-test-" + UUID().uuidString
+        store.setAccountScope(scope)
+        defer {
+            let ids = store.loadReminders(scope: scope).map(\.id)
+            center.removePendingNotificationRequests(withIdentifiers: ids)
+            UserDefaults.standard.removeObject(forKey: "max.account." + scope + ".max:reminders")
+            store.setAccountScope(before)
+        }
+        let proposal = try IslandReminderAction.proposal(
+            input: ["operation": "create", "title": "Call Justin", "minutesFromNow": "30"], scope: scope)
+        XCTAssertTrue(store.loadReminders().isEmpty)
+        let message = await proposal.apply()
+        XCTAssertTrue(message.hasPrefix("Reminder set for "), message)
+        let saved = try XCTUnwrap(store.loadReminders(scope: scope).first)
+        XCTAssertEqual(saved.title, "Call Justin")
+        let requests = await center.pendingNotificationRequests()
+        XCTAssertTrue(requests.contains { $0.identifier == saved.id && $0.content.title == saved.title })
+        _ = await proposal.apply()
+        XCTAssertEqual(store.loadReminders(scope: scope).count, 1)
+        XCTAssertTrue(store.deleteReminder(id: saved.id))
+        XCTAssertTrue(store.loadReminders(scope: scope).isEmpty)
+    }
 
     func testVoiceAndActions() throws {
         XCTAssertNotNil(UIImage(named: "MaxLogo"), "Shared logo missing from the test host")
@@ -41,6 +76,12 @@ final class IslandSnapshotTests: XCTestCase {
         let reminder = Card(kind: .reminder, line1: "Call Justin", line2: "Tomorrow · 9:00 AM",
                             iconName: "checkmark", reminderStage: .set)
         try capture("Reminder", State(phase: .idle, snippet: "", toolCard: reminder))
+        var privateReply = State(phase: .ended, snippet: "Private", toolCard: reminder)
+        privateReply.replyID = UUID()
+        try capture("Reminder-Private-Reply", privateReply, publishText: false)
+        try capture("Reminder-Long", State(phase: .idle, snippet: "", toolCard: Card(
+            kind: .reminder, line1: String(repeating: "Check the launch schedule ", count: 6),
+            line2: "Tomorrow · 9:00 AM", iconName: "checkmark", reminderStage: .set)), type: .accessibility2)
         var draft = Card(kind: .email, line1: "Email draft", line2: "", iconName: "envelope")
         draft.draft = .init(id: UUID(), recipient: true, subject: true, body: false)
         try capture("Draft-Progress", State(phase: .idle, snippet: "", toolCard: draft))
@@ -107,6 +148,68 @@ final class IslandSnapshotTests: XCTestCase {
         let inbox = State(phase: .idle, snippet: "", emailAlert: .init(count: 2, latestFrom: "", latestSubject: ""))
         try capture("Inbox", inbox)
         try capture("Camera", State(phase: .idle, snippet: "", camera: .init(stage: .captured)))
+    }
+
+    /// Ask Apple about two public places only on this workflow's disposable
+    /// simulator. Never ask for, log or override a person's current location.
+    func testPublicAppleParkRoute() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("MaxIslandTest-iphone-") == true else {
+            throw XCTSkip("Public route check is limited to the disposable iPhone simulator.")
+        }
+
+        func lookUp(_ query: String, named name: String? = nil) async throws -> MKMapItem {
+            let request = MKLocalSearch.Request()
+            request.naturalLanguageQuery = query
+            let search = MKLocalSearch(request: request)
+            let response: MKLocalSearch.Response? = await NavigationRequest.run(seconds: 8, start: { done in
+                search.start { response, _ in done(response) }
+            }, cancel: search.cancel)
+            guard let choices = response?.mapItems, !choices.isEmpty else {
+                throw XCTSkip("Apple Maps did not return the public place on this simulator.")
+            }
+            if let name {
+                guard let i = NavigationPreviewService.uniqueIndex(for: name, in: choices.map(\.name)),
+                      choices[i].name?.localizedCaseInsensitiveCompare(name) == .orderedSame else {
+                    throw XCTSkip("Apple Park search was ambiguous.")
+                }
+                return choices[i]
+            }
+            return choices[0]
+        }
+
+        let origin = try await lookUp("1 Infinite Loop, Cupertino, CA")
+        let destination = try await lookUp("Apple Park, Cupertino, California", named: "Apple Park")
+        let request = MKDirections.Request()
+        request.source = origin
+        request.destination = destination
+        request.transportType = .automobile
+        let planner = MKDirections(request: request)
+        let departure = Date()
+        let response: MKDirections.Response? = await NavigationRequest.run(seconds: 10, start: { done in
+            planner.calculate { response, _ in done(response) }
+        }, cancel: planner.cancel)
+        guard let route = response?.routes.first else {
+            throw XCTSkip("Apple Maps routing did not return a route on this simulator.")
+        }
+
+        XCTAssertGreaterThan(route.polyline.pointCount, 1)
+        let coordinate = destination.placemark.coordinate
+        var card = Card(kind: .directions, line1: try XCTUnwrap(destination.name), line2: "", iconName: "map.fill")
+        card.navigationURL = try XCTUnwrap(NavigationPreviewService.directionsURL(to: coordinate))
+        card.routeAsOf = departure
+        card.routeArrival = departure.addingTimeInterval(route.expectedTravelTime)
+        card.routeSummary = try XCTUnwrap(NavigationPreviewService.summary(seconds: route.expectedTravelTime, meters: route.distance))
+        card.routeInstruction = NavigationPreviewService.upcomingStep(route.steps.map { ($0.distance, $0.instructions) })
+        guard let jpeg = await NavigationSnapshot.image(destination: coordinate, route: route.polyline) else {
+            throw XCTSkip("Apple Maps route resolved, but the map image was unavailable.")
+        }
+        let id = UUID()
+        card.navigationPreview = id
+        let file = URL.cachesDirectory.appendingPathComponent("MaxIslandTest-\(id.uuidString).jpg")
+        try jpeg.write(to: file, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try capture("MapKit-Apple-Park", State(phase: .idle, snippet: "", toolCard: card))
     }
 
     func testDirectionsWithAndWithoutMap() throws {
@@ -176,9 +279,10 @@ final class IslandSnapshotTests: XCTestCase {
         }
     }
 
-    private func capture(_ name: String, _ raw: State, stale: Bool = false, type: DynamicTypeSize = .large) throws {
+    private func capture(_ name: String, _ raw: State, stale: Bool = false, type: DynamicTypeSize = .large,
+                         publishText: Bool = true) throws {
         try autoreleasepool {
-            let state = raw.displayState()
+            let state = LiveActivityService.publication(raw, voiceText: publishText)
             XCTAssertLessThan(try JSONEncoder().encode(state).count, 3800)
             let regular = try regions(name, state, stale: stale, type: type, limited: false)
             let limited = try regions(name, state, stale: stale, type: type, limited: true)
@@ -186,7 +290,7 @@ final class IslandSnapshotTests: XCTestCase {
                 Text("Max   /   " + name.replacingOccurrences(of: "-", with: " "))
                     .font(.title2.bold())
                 HStack(alignment: .top, spacing: 24) { regular; limited }
-                Text("SWIFTUI COMPONENT TEST   ·   Synthetic data   ·   System geometry excluded")
+                Text(name == "MapKit-Apple-Park" ? "SWIFTUI COMPONENT TEST   ·   Apple Maps public route   ·   System geometry excluded" : "SWIFTUI COMPONENT TEST   ·   Synthetic data   ·   System geometry excluded")
                     .font(.caption.monospaced()).foregroundStyle(.secondary)
             }
             .foregroundStyle(.white)
@@ -210,6 +314,8 @@ final class IslandSnapshotTests: XCTestCase {
         let leading = try render(IslandCompact(state: state, leading: true, limited: limited, stale: stale), type)
         let trailing = try render(IslandCompact(state: state, leading: false, limited: limited, stale: stale), type)
         let minimal = try render(IslandMinimal(limited: limited), type)
+        let small = try render(IslandSummary(state: state, stale: stale).frame(width: 162), type)
+        XCTAssertTrue(try hasVisiblePixels(small))
         let expanded = try render(IslandPresentation(state: state, stale: stale, lockScreen: false)
             .frame(width: width), type)
         let lock = try render(IslandPresentation(state: state, stale: stale, lockScreen: true)
@@ -220,7 +326,13 @@ final class IslandSnapshotTests: XCTestCase {
                 // Bounding rectangle must fit inside the HIG's 28-point circle.
                 XCTAssertLessThanOrEqual(hypot(image.size.width, image.size.height), 28.5, prefix + part)
             }
-            XCTAssertTrue(try hasVisiblePixels(image), "Blank widget region: " + prefix + part)
+            let isCard = part == "Expanded" || part == "Lock"
+            if isCard {
+                XCTAssertLessThanOrEqual(image.size.height, 160, prefix + part)
+            } else {
+                XCTAssertLessThanOrEqual(image.size.height, limited ? 19 : 23, prefix + part)
+            }
+            XCTAssertTrue(try hasVisiblePixels(image, skipHeader: isCard), "Blank widget region: " + prefix + part)
             _ = try save(image, as: prefix + part)
         }
         return VStack(alignment: .leading, spacing: 10) {
@@ -256,8 +368,13 @@ final class IslandSnapshotTests: XCTestCase {
         return image
     }
 
-    private func hasVisiblePixels(_ image: UIImage) throws -> Bool {
-        let source = try XCTUnwrap(image.cgImage)
+    private func hasVisiblePixels(_ image: UIImage, skipHeader: Bool = false) throws -> Bool {
+        var source = try XCTUnwrap(image.cgImage)
+        if skipHeader {
+            let start = 44 * image.scale
+            source = try XCTUnwrap(source.cropping(to: CGRect(
+                x: 0, y: start, width: CGFloat(source.width), height: CGFloat(source.height) - start)))
+        }
         var sample = [UInt8](repeating: 0, count: 64 * 64)
         try sample.withUnsafeMutableBytes { bytes in
             let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 64, height: 64,

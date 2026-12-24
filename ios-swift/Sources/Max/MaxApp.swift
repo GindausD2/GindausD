@@ -38,6 +38,10 @@ struct MaxApp: App {
         configureAppearance()
         #if DEBUG && targetEnvironment(simulator)
         if isCapturingDuoScreenshots { return }
+        // Let the notification integration test request provisional access on
+        // disposable simulators without competing with the launch alert.
+        if ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("MaxIslandTest-") == true,
+           ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
         #endif
         requestNotificationPermission()
     }
@@ -68,7 +72,7 @@ struct MaxApp: App {
                 // Handle widget deep link: maxapp://listen
                 .onOpenURL { url in
                     if url.scheme == "https" {
-                        if let destination = LiveActivityService.shared.activeMapsDestination(matching: url) {
+                        if let destination = LiveActivityService.shared.activeHandoff(matching: url) {
                             UIApplication.shared.open(destination)
                         }
                         return

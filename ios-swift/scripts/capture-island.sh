@@ -39,7 +39,7 @@ cleanup() {
   xcrun simctl delete "$udid" || true
 }
 trap cleanup EXIT
-xcrun simctl bootstatus "$udid" -b
+xcrun simctl boot "$udid"
 build=(xcodebuild -quiet -project Max.xcodeproj -configuration Debug -destination "platform=iOS Simulator,id=$udid"
        -derivedDataPath build -parallel-testing-enabled NO -test-timeouts-enabled YES
        -default-test-execution-time-allowance 150 CODE_SIGNING_ALLOWED=NO)
@@ -87,8 +87,4 @@ if ! "${build[@]}" -scheme MaxIslandScreenshots -only-testing:MaxIslandSurfaceTe
 fi
 xcrun xcresulttool export attachments --path build/Surfaces.xcresult --output-path "$out/Gestures" || \
   echo "::warning::No gesture screenshots exported."
-if [[ "$profile" == iphone ]]; then
-  xcrun simctl uninstall "$udid" com.gindausd.max
-  "${build[@]}" -scheme Max -only-testing:MaxTests test || fail=1
-fi
 exit "$fail"

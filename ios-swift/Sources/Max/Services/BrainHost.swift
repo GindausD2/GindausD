@@ -99,7 +99,7 @@ enum BrainHost {
     static func offer(_ command: BrainCommand, scope: String) throws -> String {
         let store = try vault(scope)
         var visit = BrainVisit(scope: scope, command: command)
-        var line = "Review in Max"
+        var line = "Skill request"
         var reply = "Open Max Brain to review this request."
         if case .perform(let name) = command {
             guard let item = try store.read(at: Date()).find(name, now: Date()) else { throw BrainError.missing }
@@ -112,11 +112,11 @@ enum BrainHost {
                 reply = "I prepared \(report.sections.count) sections. Tap Review to read them in Max."
             }
         } else if case .teach = command {
-            line = "Review skill"
+            line = "New skill"
             reply = "Tap Review to check and save the steps. Nothing is scheduled."
         }
         pending = visit
-        var card = ToolCard(kind: .brain, line1: "Max Brain", line2: line, iconName: "list.bullet.clipboard")
+        var card = ToolCard(kind: .brain, line1: line, line2: "", iconName: "list.bullet.clipboard")
         card.brainID = visit.id
         LiveActivityService.shared.showToolCard(card)
         return reply

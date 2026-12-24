@@ -133,6 +133,15 @@ final class LiveActivityService: ObservableObject {
             if currentActivity?.id != existing.id {
                 currentActivity = existing
                 push(.init(phase: .idle, snippet: ""))
+            } else if existing.activityState == .stale, !currentState.activeVoice,
+                      currentState.camera == nil, currentState.thought == nil,
+                      (cardExpiresAt ?? .distantPast) <= Date(),
+                      (messageExpiresAt ?? .distantPast) <= Date() {
+                // The host may have been suspended past the card deadline.
+                // Retire the expired action without replaying it on re-entry.
+                messageExpiryTask?.cancel()
+                systemStatus = nil
+                push(.init(phase: .idle, snippet: "", emailAlert: currentState.emailAlert))
             }
             refreshFollowUps()
             return .resumed
@@ -319,6 +328,20 @@ final class LiveActivityService: ObservableObject {
         if let url = currentState.camera?.thumbnailURL { try? FileManager.default.removeItem(at: url) }
     }
 
+    /// Call only after a successful save. Reuse the user's existing private
+    /// iCloud link and never imply a successful upload from a local receipt.
+    func thoughtSaved(scope: String) {
+        guard StorageService.shared.accountScope == scope else { return }
+        showToolCard(.init(kind: .thought, line1: "Thought saved", line2: "On this device",
+                           iconName: "bookmark.fill"))
+        Task { @MainActor in
+            let store = ThoughtStore.shared
+            guard let user = AuthService.shared.currentUser, user.id == scope, user.isDemo == false,
+                  StorageService.shared.accountScope == scope, store.syncEnabled else { return }
+            await store.sync()
+        }
+    }
+
     /// Foreground status updates must never interrupt an ongoing conversation,
     /// replace an approval, or start a session just to present a receipt.
     func showReceipt(_ card: ToolCard) {
@@ -366,14 +389,16 @@ final class LiveActivityService: ObservableObject {
         clearToolCard(matching: card)
     }
 
-    func activeMapsDestination(matching url: URL) -> URL? {
+    func activeHandoff(matching url: URL) -> URL? {
         let auth = AuthService.shared
         guard let user = auth.currentUser, user.id == StorageService.shared.accountScope,
               !auth.isDemoExpired, !auth.isRestoringSession, !auth.isUpgradingDemo,
               user.allowsAccess(hasSubscription: StoreKitService.shared.isSubscribed, at: .now),
               currentActivity?.activityState == .active, currentState.camera == nil,
               currentState.thought == nil, currentState.phase != .interrupted,
-              let card = currentState.toolCard, let id = card.navigationID, isShowingNavigation(id),
+              let card = currentState.toolCard, (cardExpiresAt ?? .distantPast) > Date() else { return nil }
+        if card.kind == .uber, url == ToolCard.rideURL { return ToolCard.rideURL }
+        guard let id = card.navigationID, isShowingNavigation(id),
               let destination = card.safeMapsURL, destination.absoluteString == url.absoluteString else { return nil }
         return destination
     }

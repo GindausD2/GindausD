@@ -20,7 +20,7 @@ struct MaxLiveActivityBundle: WidgetBundle {
 struct MaxLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: MaxAttr.self) { context in
-            IslandPresentation(state: context.state, stale: context.isStale, lockScreen: true)
+            IslandLockScreen(state: context.state, stale: context.isStale)
                 .activityBackgroundTint(.black)
                 .activitySystemActionForegroundColor(glacier)
                 .widgetURL(context.state.islandURL(stale: context.isStale))
@@ -58,6 +58,38 @@ struct MaxLiveActivityWidget: Widget {
     }
 }
 #endif
+
+private struct IslandLockScreen: View {
+    @Environment(\.activityFamily) private var family
+    let state: IslandState
+    let stale: Bool
+
+    var body: some View {
+        if family == .small {
+            IslandSummary(state: state, stale: stale)
+        } else {
+            IslandPresentation(state: state, stale: stale, lockScreen: true)
+        }
+    }
+}
+
+struct IslandSummary: View {
+    let state: MaxAttr.ContentState
+    let stale: Bool
+    var body: some View {
+        HStack(spacing: 6) {
+            IslandMinimal(limited: true)
+            Text(stale ? "Update needed" : state.islandLabel)
+                .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+            IslandCompact(state: state, leading: false, limited: true, stale: stale)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 6)
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+    }
+}
 
 private struct IslandWidth<Content: View>: View {
     let content: (Bool) -> Content
@@ -107,7 +139,7 @@ struct IslandCompact: View {
             } else if stale {
                 Image(systemName: "clock").font(.caption2)
             } else if state.camera != nil || state.thought != nil ||
-                        (!state.activeVoice && (state.hasCard || state.showsNudge || state.phase == .interrupted)) {
+                        (!state.activeVoice && (state.hasCard || state.showsNudge || state.phase == .interrupted || state.phase == .ended)) {
                 Image(systemName: state.islandSymbol).font(.system(size: limited ? 11 : 13, weight: .medium))
             } else {
                 VoiceMark(state: state, compact: true, limited: limited)
@@ -185,6 +217,13 @@ private struct IslandBrand: View {
         Group {
             if stale || state.camera != nil || state.thought != nil || (state.activeVoice && state.isVoiceSession != true) {
                 mark.accessibilityElement(children: .ignore).accessibilityLabel("Max")
+            } else if let url = state.additionalReplyURL {
+                Link(destination: url) {
+                    HStack(spacing: 4) {
+                        MaxLogoView(width: 22)
+                        Text("Read").lineLimit(1).font(.caption.weight(.semibold)).foregroundStyle(glacier)
+                    }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.accessibilityLabel("Read Max’s reply")
             } else if state.isVoiceSession == true {
                 Button(intent: EndMaxVoiceIntent()) { mark }
                     .buttonStyle(.plain).accessibilityLabel("Stop Max conversation")
@@ -281,7 +320,7 @@ private struct IslandDetails: View {
                         .clipShape(RoundedRectangle(cornerRadius: 9)).accessibilityHidden(true)
                 }
             }.privacySensitive()
-        } else if let card = state.toolCard, state.phase != .interrupted {
+        } else if let card = state.toolCard, state.phase != .interrupted || card.kind == .offline {
             task(card)
         } else if let mail = state.emailAlert, !state.activeVoice {
             HStack {
@@ -401,7 +440,8 @@ private struct IslandDetails: View {
         } else if card.kind == .directions {
             DirectionsPreview(card: card, lockScreen: lockScreen)
         } else if card.kind == .mac {
-            lines(connected ? "MacBook connected" : "No recent MacBook check-in")
+            lines(card.macStatusDisabled == true ? "MacBook status off" :
+                (connected ? "MacBook connected" : "No recent MacBook check-in"))
         } else {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -418,7 +458,9 @@ private struct IslandDetails: View {
     }
 
     @ViewBuilder private func accessory(_ card: IslandState.ToolCard) -> some View {
-        if card.brainID != nil || card.callRequestID != nil {
+        if card.kind == .uber {
+            review("Open", url: IslandState.ToolCard.rideURL, label: "Open Uber to choose a ride")
+        } else if card.brainID != nil || card.callRequestID != nil {
             review(card.brainID == nil ? "Call" : "Review", url: state.islandURL(stale: false),
                    label: card.brainID == nil ? "Review call in Max" : "Review in Max Brain")
         } else if card.awaitingConfirmation == true {
@@ -434,8 +476,6 @@ private struct IslandDetails: View {
             Text(timerInterval: min(Date.now, end)...end, countsDown: true)
                 .font(.headline.monospacedDigit()).foregroundStyle(glacier)
                 .frame(maxWidth: 100).accessibilityLabel("Time remaining")
-        } else if let id = state.replyID {
-            readReply(id)
         } else {
             Image(systemName: card.kind == .memory || card.kind == .thought ? "bookmark.fill" : card.iconName)
                 .font(.title3.weight(.medium)).foregroundStyle(glacier).accessibilityHidden(true)
@@ -529,11 +569,19 @@ private struct DirectionsPreview: View {
                 Image(uiImage: image).resizable().scaledToFit()
                     .frame(width: 118, height: 70)
                     .mask {
-                        // Soften the leading edge above the unobstructed attribution area.
+                        // Feather the streets into the black edges, preserving the
+                        // bottom strip where MapKit places its attribution.
                         ZStack {
                             LinearGradient(stops: [.init(color: .clear, location: 0),
-                                .init(color: .black, location: 0.17)],
+                                .init(color: .black, location: 0.19),
+                                .init(color: .black, location: 0.94),
+                                .init(color: .clear, location: 1)],
                                 startPoint: .leading, endPoint: .trailing)
+                                .mask {
+                                    LinearGradient(stops: [.init(color: .clear, location: 0),
+                                        .init(color: .black, location: 0.12)],
+                                        startPoint: .top, endPoint: .bottom)
+                                }
                             LinearGradient(stops: [.init(color: .clear, location: 0.49),
                                 .init(color: .black, location: 0.71)],
                                 startPoint: .top, endPoint: .bottom)

@@ -20,6 +20,20 @@ final class IslandPresentationTests: XCTestCase {
         XCTAssertNil(state.voiceLines.detail)
     }
 
+    func testRideHandoffOpensOnlyTheRiderPageWithNoPrivateParameters() {
+        for command in ["Open Uber", "Max, book me an Uber.", "Can you call an Uber?"] {
+            XCTAssertTrue(Card.requestsRideHandoff(command))
+        }
+        for question in ["How do I book an Uber?", "Do not open Uber", "Send an email about Uber"] {
+            XCTAssertFalse(Card.requestsRideHandoff(question))
+        }
+        let state = State(phase: .idle, snippet: "", toolCard: .rideHandoff)
+        let target = state.islandURL(stale: false)
+        XCTAssertEqual(target?.absoluteString, "https://m.uber.com/")
+        XCTAssertNil(target?.query)
+        XCTAssertEqual(state.islandURL(stale: true)?.scheme, "maxapp")
+    }
+
     func testEachPhaseHasUsablePrivateFallback() {
         for phase in [State.Phase.idle, .listening, .thinking, .speaking, .interrupted, .ended] {
             let s = State(phase: phase, snippet: "")
@@ -43,8 +57,16 @@ final class IslandPresentationTests: XCTestCase {
         card.reminderStage = .set
         state.toolCard = card
         XCTAssertEqual(state.islandLabel, "Reminder set")
+        state.phase = .ended
+        state.replyID = UUID()
+        XCTAssertEqual(state.additionalReplyURL?.host, "island-reply")
+        XCTAssertEqual(state.islandURL(stale: false)?.host, "reminders")
         state.phase = .interrupted
+        XCTAssertNil(state.additionalReplyURL)
         XCTAssertEqual(state.islandLabel, "Interrupted")
+        state.toolCard = Card(kind: .offline, line1: "Connection lost", line2: "", iconName: "wifi.slash")
+        XCTAssertEqual(state.islandLabel, "Offline")
+        XCTAssertEqual(state.islandSymbol, "wifi.slash")
         state.camera = .init(stage: .captured)
         XCTAssertEqual(state.islandURL(stale: false)?.host, "camera")
         XCTAssertEqual(state.islandLabel, "Photo ready")

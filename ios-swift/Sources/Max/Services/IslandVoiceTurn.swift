@@ -225,7 +225,9 @@ final class IslandVoiceTurn {
             await activity.refreshMac()
             try Task.checkCancellation()
             guard scope == StorageService.shared.accountScope else { throw CancellationError() }
-            activity.showToolCard(.init(kind: .mac, line1: "MacBook", line2: "", iconName: "link"))
+            var card = ToolCard(kind: .mac, line1: "MacBook", line2: "", iconName: "link")
+            card.macStatusDisabled = !activity.macEnabled
+            activity.showToolCard(card)
             return activity.macStatus
         }
         if screen == nil, let entry = CommitmentCommand.draft(question) {
@@ -240,6 +242,10 @@ final class IslandVoiceTurn {
         }
         if screen == nil, let alarm = IslandAlarmRequest.parse(question) {
             return await alarm.execute(scope: scope)
+        }
+        if screen == nil, ToolCard.requestsRideHandoff(question) {
+            LiveActivityService.shared.showToolCard(.rideHandoff)
+            return "Tap Open to choose your ride in Uber. Nothing has been booked."
         }
         if screen == nil, let target = Self.callTarget(in: question) {
             let id = UUID()
@@ -554,7 +560,7 @@ final class IslandVoiceTurn {
                                  transcript: text.isEmpty ? nil : text)
         try ThoughtStore.shared.save(thought, expectedScope: scope.lowercased())
         if UIApplication.shared.applicationState == .active { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-        activity.showToolCard(.init(kind: .thought, line1: "Thought saved", line2: "", iconName: "checkmark.circle.fill"))
+        activity.thoughtSaved(scope: scope)
         await activity.showIslandTurn(.ended)
     }
 

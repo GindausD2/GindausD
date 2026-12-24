@@ -190,6 +190,7 @@ public struct MaxActivityAttributes: ActivityAttributes {
             public var navigationPreview: UUID? = nil
             public var navigationURL: URL? = nil
             public var callRequestID: UUID? = nil
+            public var macStatusDisabled: Bool?
             public var awaitingConfirmation: Bool?
             public var navigationID: UUID?
             public var routeSummary: String?
@@ -251,7 +252,7 @@ extension MaxActivityAttributes.ContentState {
     var islandLabel: String {
         if let thought { return thought.startedAt == nil ? "Review thought" : "Recording" }
         if let camera { return camera.stage.label }
-        if phase == .interrupted { return "Interrupted" }
+        if phase == .interrupted && toolCard?.kind != .offline { return "Interrupted" }
         if let card = toolCard { return card.islandStatus }
         if !activeVoice && emailAlert != nil { return "New mail" }
         if showsNudge { return "Follow-up" }
@@ -268,15 +269,21 @@ extension MaxActivityAttributes.ContentState {
     var islandSymbol: String {
         if let thought { return thought.startedAt == nil ? "doc.text" : "record.circle" }
         if let camera { return camera.stage.symbol }
-        if phase == .interrupted { return phase.symbolName }
+        if phase == .interrupted && toolCard?.kind != .offline { return phase.symbolName }
         if activeVoice { return phase == .thinking ? "ellipsis" : phase.symbolName }
         if toolCard?.kind == .mac { return "link" }
         if toolCard?.reminderStage == .set { return "checkmark.circle.fill" }
         if toolCard?.awaitingConfirmation == true { return "questionmark.circle" }
         if toolCard != nil || emailAlert != nil { return statusSymbol }
         if showsNudge { return "envelope.badge" }
-        if phase == .ended { return "stop.circle" }
+        if phase == .ended { return replyID != nil || hasSnippet ? "text.bubble.fill" : "stop.circle" }
         return phase == .idle ? "mic" : phase.symbolName
+    }
+
+    // A task's primary tap target and a private answer must remain independent.
+    var additionalReplyURL: URL? {
+        guard phase == .ended, toolCard != nil, camera == nil, thought == nil, let replyID else { return nil }
+        return URL(string: "maxapp://island-reply/\(replyID.uuidString)")
     }
 
     func islandURL(stale: Bool) -> URL? {
@@ -285,6 +292,7 @@ extension MaxActivityAttributes.ContentState {
         if thought != nil { return URL(string: "maxapp://island") }
         if phase != .interrupted, let card = toolCard {
             if let maps = card.safeMapsURL { return maps }
+            if card.kind == .uber { return ToolCard.rideURL }
             if let draft = card.draft, draft.complete {
                 return URL(string: "maxapp://email-review/\(draft.id.uuidString)")
             }
@@ -353,6 +361,20 @@ extension MaxActivityAttributes.ContentState {
 }
 
 extension MaxActivityAttributes.ContentState.ToolCard {
+    // Only a user tap opens the rider experience. Never pass a pickup,
+    // destination, price or payment instruction to a third party.
+    static let rideURL = URL(string: "https://m.uber.com/")
+
+    static func requestsRideHandoff(_ input: String) -> Bool {
+        input.trimmingCharacters(in: .whitespacesAndNewlines).range(
+            of: #"^(?:(?:hey\s+)?max[,! ]+)?(?:(?:can|could|would) you )?(?:please )?(?:(?:open|launch) uber|(?:get|book|request|call)(?: me)? an uber)(?:,? please)?[.!?]*$"#,
+            options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    static var rideHandoff: Self {
+        .init(kind: .uber, line1: "Uber", line2: "Choose and confirm your ride", iconName: "car.fill")
+    }
+
     var safeMapsURL: URL? {
         guard kind == .directions, let url = navigationURL,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),

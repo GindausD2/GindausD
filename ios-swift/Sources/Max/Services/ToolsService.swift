@@ -231,6 +231,14 @@ final class ToolsService {
         return result?["error"] as? String ?? "Max couldn’t save the reminder."
     }
 
+    static func islandReminderTime(_ date: Date) -> String {
+        let day: String
+        if Calendar.current.isDateInToday(date) { day = String(localized: "Today") }
+        else if Calendar.current.isDateInTomorrow(date) { day = String(localized: "Tomorrow") }
+        else { day = date.formatted(date: .abbreviated, time: .omitted) }
+        return day + " · " + date.formatted(date: .omitted, time: .shortened)
+    }
+
     private func scheduleReminder(input: [String: Any], confirm: Bool = false, userText: String? = nil,
                                   requestPermission: Bool = true) async -> String {
         let scope = StorageService.shared.accountScope
@@ -284,7 +292,7 @@ final class ToolsService {
             return store.loadLifeEvents().contains { $0.id == id && $0.person == reminder.followUpPerson }
         }
         let pendingCard = ToolCard(kind: .reminder, line1: title,
-                                   line2: Reminder(title: title, body: body, fireDate: fireDate).triggerSummary(),
+                                   line2: Self.islandReminderTime(fireDate),
                                    iconName: "bell.fill", reminderStage: .setting)
         LiveActivityService.shared.showToolCard(pendingCard)
         defer { LiveActivityService.shared.clearToolCard(matching: pendingCard) }
@@ -316,7 +324,7 @@ final class ToolsService {
             LiveActivityService.shared.showToolCard(ToolCard(
                 kind: .reminder,
                 line1: title,
-                line2: reminder.triggerSummary(),
+                line2: Self.islandReminderTime(fireDate),
                 iconName: "bell.fill",
                 reminderStage: .set
             ))

@@ -5,9 +5,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: max-island-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   simulator:
     strategy:
@@ -21,6 +18,9 @@ jobs:
             runner: xcode-27
             xcode: '27.1'
     name: Island · ${{ matrix.profile }}
+    concurrency:
+      group: max-island-${{ github.ref }}-${{ matrix.profile }}
+      cancel-in-progress: true
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     defaults:
@@ -41,8 +41,18 @@ jobs:
           command -v xcodegen || brew install xcodegen
           cp Configuration/Public.example.xcconfig Configuration/Public.xcconfig
           bash scripts/generate-project.sh
+      - name: Build Max, embedded widgets and simulator tests
+        run: |
+          xcodebuild -project Max.xcodeproj -scheme MaxIslandScreenshots -quiet \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
+            ARCHS="$(uname -m)" build-for-testing
       - name: Render SwiftUI fixtures and check ActivityKit
-        run: bash scripts/capture-island.sh "${{ matrix.profile }}"
+        timeout-minutes: 12
+        run: |
+          mkdir -p build/IslandEvidence
+          set -o pipefail
+          bash scripts/capture-island.sh "${{ matrix.profile }}" 2>&1 | tee build/IslandEvidence/capture.log
       - name: Save test renders and system capture attempts
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,6 +61,16 @@ jobs:
           path: ios-swift/build/IslandEvidence
           retention-days: 7
           if-no-files-found: warn
+      - name: Run Max regression suite
+        if: always() && matrix.profile == 'iphone'
+        timeout-minutes: 12
+        env:
+          TEST_RUNNER_MAX_EXPORT_UPDATED_UI: '1'
+        run: |
+          xcodebuild -quiet -project Max.xcodeproj -configuration Debug -scheme Max \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -derivedDataPath build -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 CODE_SIGNING_ALLOWED=NO test
       - name: Build unsigned Release and check embedded extensions
         if: always() && matrix.profile == 'iphone'
         run: |

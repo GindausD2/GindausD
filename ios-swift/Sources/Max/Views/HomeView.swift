@@ -708,9 +708,10 @@ struct HomeView: View {
                             ForEach(viewModel.messages) { msg in
                                 VStack(alignment: .leading, spacing: 4) {
                                     TranscriptBubble(message: msg, isStreaming: msg.isStreaming)
-                                    if let destination = viewModel.directionsURL(for: msg) {
+                                    if let destination = viewModel.handoffURL(for: msg) {
                                         Link(destination: destination) {
-                                            Label("Open in Apple Maps", systemImage: "map")
+                                            Label(destination == ToolCard.rideURL ? "Open Uber" : "Open in Apple Maps",
+                                                  systemImage: destination == ToolCard.rideURL ? "car.fill" : "map")
                                                 .font(.callout.weight(.semibold))
                                                 .frame(minHeight: 44)
                                         }
@@ -1366,12 +1367,12 @@ final class HomeViewModel: ObservableObject {
 
     private var islandHandoffAt: Date?
     // Keep the coordinate-bearing URL out of persisted and synced chat data.
-    private var directions: (scope: String, messageID: String, url: URL)?
+    private var handoff: (scope: String, messageID: String, url: URL)?
 
-    func directionsURL(for message: Message) -> URL? {
-        guard let directions, directions.scope == storage.accountScope,
-              message.id == directions.messageID else { return nil }
-        return directions.url
+    func handoffURL(for message: Message) -> URL? {
+        guard let handoff, handoff.scope == storage.accountScope,
+              message.id == handoff.messageID else { return nil }
+        return handoff.url
     }
 
     func continueFromIsland() {
@@ -1380,7 +1381,7 @@ final class HomeViewModel: ObservableObject {
 
     func loadMessages() {
         if loadedScope != storage.accountScope {
-            directions = nil
+            handoff = nil
             islandHandoffAt = nil
             connectedRequest = nil
             relatedOffer = nil
@@ -1399,7 +1400,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     func clearHistory() {
-        directions = nil
+        handoff = nil
         islandHandoffAt = nil
         endConversation()
         storage.clearMessages()
@@ -1905,12 +1906,20 @@ final class HomeViewModel: ObservableObject {
 
     private func respondToLocalRequest(_ text: String, allowSpeech: Bool) -> Bool {
         guard let index = messages.indices.last, messages[index].role == "user" else { return false }
+        if ToolCard.requestsRideHandoff(text), let url = ToolCard.rideURL {
+            let reply = Message(role: "assistant", content: "Choose and confirm your ride in Uber. Nothing has been booked.")
+            handoff = (storage.accountScope, reply.id, url)
+            LiveActivityService.shared.showToolCard(.rideHandoff)
+            appendPrivateMemoryReply(reply, userIndex: index)
+            if allowSpeech && storage.loadSettings().voiceEnabled { playSpeech(reply.content) }
+            return true
+        }
         if let destination = ToolsService.navigationDestination(in: text) {
             let routeTurn = UUID()
             let scope = storage.accountScope
             let prompt = messages[index].id
             turnID = routeTurn
-            directions = nil
+            handoff = nil
             conversationState = .thinking
             streamTask = Task { @MainActor [weak self] in
                 let result = await NavigationPreviewService.shared.preview(destination, requestPermission: true)
@@ -1921,7 +1930,7 @@ final class HomeViewModel: ObservableObject {
                 switch result {
                 case .success(let preview):
                     reply = Message(role: "assistant", content: "Ready to open directions in Apple Maps.")
-                    self.directions = (scope, reply.id, preview.url)
+                    self.handoff = (scope, reply.id, preview.url)
                     spoken = preview.spoken
                 case .failure(let issue):
                     reply = Message(role: "assistant", content: issue.rawValue)
@@ -1947,8 +1956,7 @@ final class HomeViewModel: ObservableObject {
                 }
                 try ThoughtStore.shared.save(MaxThought(title: String(thought.prefix(100)), source: "Max chat", transcript: thought),
                                              expectedScope: scope.lowercased())
-                LiveActivityService.shared.showToolCard(.init(kind: .thought, line1: "Thought saved",
-                    line2: "On this device", iconName: "checkmark.circle.fill"))
+                LiveActivityService.shared.thoughtSaved(scope: scope)
                 answer = "Saved to Thoughts on this device."
             } catch {
                 answer = "Max couldn’t save this thought. Your words are still in this chat. Try again."
