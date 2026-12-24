@@ -19,7 +19,8 @@ for runtime in inventory["runtimes"]:
         name = device.get("name")
         kind = device.get("deviceTypeIdentifier") or device.get("identifier")
         if name in names and kind:
-            options.append((names.index(name), tuple(-int(n) for n in runtime["version"].split(".")), rid, kind))
+            duo_preference = 0 if sys.argv[1] != "duo" or rid.endswith("-27-1") else 1
+            options.append((duo_preference, names.index(name), tuple(-int(n) for n in runtime["version"].split(".")), rid, kind))
 if options:
     print(*min(options)[2:])
 ' "$profile")
@@ -39,21 +40,17 @@ cleanup() {
   xcrun simctl delete "$udid" || true
 }
 trap cleanup EXIT
-xcrun simctl boot "$udid"
+xcrun simctl bootstatus "$udid" -b
 build=(xcodebuild -quiet -project Max.xcodeproj -configuration Debug -destination "platform=iOS Simulator,id=$udid"
        -derivedDataPath build -parallel-testing-enabled NO -test-timeouts-enabled YES
        -default-test-execution-time-allowance 150 CODE_SIGNING_ALLOWED=NO)
 fail=0
-"${build[@]}" -scheme MaxIslandScreenshots -only-testing:MaxIslandSnapshotTests \
-  -resultBundlePath build/Regions.xcresult test || fail=1
+# Run the system interaction on a clean install before starting the test host.
+# Its notification dialog can obscure SpringBoard on an unattended device.
+app="$PWD/build/Build/Products/Debug-iphonesimulator/Max.app"
+if [[ ! -d "$app" ]]; then "${build[@]}" -scheme MaxIslandScreenshots build-for-testing; fi
+xcrun simctl install "$udid" "$app"
 container=$(xcrun simctl get_app_container "$udid" com.gindausd.max data)
-renders="$container/Library/Caches/MaxIslandTestRenders"
-if [[ -d "$renders" ]]; then cp -R "$renders" "$out/Components"; fi
-if [[ ! -s "$renders/Test-Listening.png" || ! -s "$renders/Test-Directions-Test-Map.png" ]]; then
-  echo "::error::Missing component renders. Exporting test attachments for diagnosis."
-  xcrun xcresulttool export attachments --path build/Regions.xcresult --output-path "$out/Attachments" || true
-  fail=1
-fi
 # Verify ActivityKit independently from visibility. The system decides whether
 # the app appears. Save both initial and settled frames for manual inspection.
 marker="$container/Library/Caches/max-duo-activity-state"
@@ -79,7 +76,7 @@ capture() {
 }
 sleep 3
 capture System-Initial
-sleep 9
+sleep 17
 capture System-Settled
 if ! "${build[@]}" -scheme MaxIslandScreenshots -only-testing:MaxIslandSurfaceTests \
     -resultBundlePath build/Surfaces.xcresult test; then
@@ -87,4 +84,17 @@ if ! "${build[@]}" -scheme MaxIslandScreenshots -only-testing:MaxIslandSurfaceTe
 fi
 xcrun xcresulttool export attachments --path build/Surfaces.xcresult --output-path "$out/Gestures" || \
   echo "::warning::No gesture screenshots exported."
+xcrun xcresulttool get test-results summary --path build/Surfaces.xcresult >"$out/Surfaces.json" || true
+xcrun simctl uninstall "$udid" com.gindausd.max
+"${build[@]}" -scheme MaxIslandScreenshots -only-testing:MaxIslandSnapshotTests \
+  -resultBundlePath build/Regions.xcresult test || fail=1
+container=$(xcrun simctl get_app_container "$udid" com.gindausd.max data)
+renders="$container/Library/Caches/MaxIslandTestRenders"
+if [[ -d "$renders" ]]; then cp -R "$renders" "$out/Components"; fi
+if [[ ! -s "$renders/Test-Listening.png" || ! -s "$renders/Test-Directions-Test-Map.png" ]]; then
+  echo "::error::Missing component renders. Exporting test attachments for diagnosis."
+  xcrun xcresulttool export attachments --path build/Regions.xcresult --output-path "$out/Attachments" || true
+  fail=1
+fi
+xcrun xcresulttool get test-results summary --path build/Regions.xcresult | tee "$out/Regions.json" || fail=1
 exit "$fail"

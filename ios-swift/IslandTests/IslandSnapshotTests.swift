@@ -62,6 +62,7 @@ final class IslandSnapshotTests: XCTestCase {
         voice.snippet = "Remind me to call Justin tomorrow at 9 AM"
         try capture("Listening", voice)
         try capture("Listening-Large-Text", voice, type: .accessibility1)
+        try capture("Listening-Largest-Text", voice, type: .accessibility5)
         try capture("Listening-Stale", voice, stale: true)
         voice.phase = .thinking
         voice.audioLevel = nil
@@ -340,7 +341,7 @@ final class IslandSnapshotTests: XCTestCase {
             HStack(spacing: 18) {
                 VStack(alignment: .leading) {
                     Text("Compact regions")
-                    HStack(spacing: 24) { Image(uiImage: leading); Image(uiImage: trailing) }
+                    HStack(spacing: limited ? 42 : 98) { Image(uiImage: leading); Image(uiImage: trailing) }
                         .padding(.horizontal, 12).frame(height: 38).background(.black, in: Capsule())
                 }
                 VStack(alignment: .leading) {

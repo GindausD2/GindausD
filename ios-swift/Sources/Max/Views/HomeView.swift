@@ -1854,7 +1854,7 @@ final class HomeViewModel: ObservableObject {
     }
 
     private func isLocalRequest(_ text: String) -> Bool {
-        ToolsService.navigationDestination(in: text) != nil
+        ToolCard.requestsRideHandoff(text) || ToolsService.navigationDestination(in: text) != nil
             || IslandVoiceTurn.callTarget(in: text) != nil || ConnectedMemoryEngine.isRequest(text) || savedThoughtText(text) != nil
             || CommitmentCommand.draft(text) != nil || LocalWeatherRequest.recognizes(text)
             || storage.projectResumeAnswer(messages: messages + [Message(role: "user", content: text)]) != nil

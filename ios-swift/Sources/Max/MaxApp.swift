@@ -40,8 +40,7 @@ struct MaxApp: App {
         if isCapturingDuoScreenshots { return }
         // Let the notification integration test request provisional access on
         // disposable simulators without competing with the launch alert.
-        if ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("MaxIslandTest-") == true,
-           ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        if ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("MaxIslandTest-") == true { return }
         #endif
         requestNotificationPermission()
     }

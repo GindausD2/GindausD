@@ -254,6 +254,7 @@ private struct IslandStatus: View {
             .multilineTextAlignment(.trailing)
             .lineLimit(2)
             .minimumScaleFactor(0.84)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .frame(minHeight: 44, alignment: .trailing)
             .contentTransition(reduceMotion ? .identity : .opacity)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: status)
@@ -300,6 +301,7 @@ private struct IslandDetails: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .foregroundStyle(.white)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: state.islandLabel)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: stale)
@@ -355,7 +357,7 @@ private struct IslandDetails: View {
                             Text("Stop").font(.caption.weight(.semibold)).foregroundStyle(glacier)
                         }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("Stop Max conversation")
-                } else {
+                } else if typeSize <= .accessibility1 {
                     VoiceMark(state: state)
                 }
             } else if let id = state.replyID {
@@ -370,12 +372,15 @@ private struct IslandDetails: View {
 
     private func lines(_ title: String, detail: String? = nil, highlight: Bool = false) -> some View {
         let secondary = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // At the first accessibility size, allow the request to wrap above
+        // its time. At larger sizes give the full width to the transcript.
+        let wraps = secondary.isEmpty || (highlight && typeSize == .accessibility1)
         return VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.headline.weight(.bold))
-                .lineLimit(secondary.isEmpty ? 2 : 1)
+                .lineLimit(wraps ? 2 : 1)
                 .minimumScaleFactor(0.88)
-                .truncationMode(state.phase == .listening && state.toolCard == nil ? .head : .tail)
+                .truncationMode(state.phase == .listening && !wraps && state.toolCard == nil ? .head : .tail)
                 .contentTransition(reduceMotion ? .identity : .opacity)
             if !secondary.isEmpty {
                 Text(secondary).font(.subheadline)

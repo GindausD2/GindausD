@@ -22,7 +22,7 @@ jobs:
       group: max-island-${{ github.ref }}-${{ matrix.profile }}
       cancel-in-progress: true
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ios-swift
@@ -38,6 +38,7 @@ jobs:
             echo "DEVELOPER_DIR=$sdk" >> "$GITHUB_ENV"
           fi
           xcodebuild -version
+          echo '9a2d410c0100d51ed41896d7eb0f04d5bbec6fed3fc8ab3c04faa28a8e95d07e  Sources/SharedBrand/BrandAssets.xcassets/MaxLogo.imageset/MaxLogo.png' | shasum -a 256 -c -
           command -v xcodegen || brew install xcodegen
           cp Configuration/Public.example.xcconfig Configuration/Public.xcconfig
           bash scripts/generate-project.sh
@@ -48,7 +49,7 @@ jobs:
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES \
             ARCHS="$(uname -m)" build-for-testing
       - name: Render SwiftUI fixtures and check ActivityKit
-        timeout-minutes: 12
+        timeout-minutes: 18
         run: |
           mkdir -p build/IslandEvidence
           set -o pipefail
@@ -70,7 +71,9 @@ jobs:
           xcodebuild -quiet -project Max.xcodeproj -configuration Debug -scheme Max \
             -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
             -derivedDataPath build -parallel-testing-enabled NO -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 120 CODE_SIGNING_ALLOWED=NO test
+            -default-test-execution-time-allowance 120 CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath build/Regression.xcresult test
+          xcrun xcresulttool get test-results summary --path build/Regression.xcresult
       - name: Build unsigned Release and check embedded extensions
         if: always() && matrix.profile == 'iphone'
         run: |
