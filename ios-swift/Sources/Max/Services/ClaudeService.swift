@@ -12,6 +12,25 @@ enum StreamChunk: Sendable {
     case error(String)
 }
 
+/// A tool may reset or replace the draft several times. Once a memory
+/// lookup was attempted, the pair must stay out of every later prompt.
+struct IslandModelReply {
+    private(set) var text = ""
+    private(set) var canHandoff = true
+
+    mutating func receive(_ chunk: StreamChunk) {
+        switch chunk {
+        case .text(let delta): text += delta
+        case .resetReply: text = ""
+        case .replaceText(let replacement):
+            text = replacement
+            canHandoff = false
+        case .memoryReferences: canHandoff = false
+        default: break
+        }
+    }
+}
+
 // MARK: - SSE Parsing Helpers
 
 private struct SSEEvent {
@@ -412,31 +431,29 @@ final class ClaudeService: ReplyStreaming {
         ]
     }
 
-    func islandAnswer(_ question: String, scope: String, history: [Message] = [], imageData: Data? = nil) async throws -> String {
+    func islandAnswer(_ question: String, scope: String, history: [Message] = [], imageData: Data? = nil) async throws -> IslandModelReply {
         let session = try await AuthService.shared.managedSession()
         guard session.userID == scope else { throw ClaudeError.signInRequired }
-        var answer = ""
+        var answer = IslandModelReply()
         var lastPreview: ContinuousClock.Instant?
         let clock = ContinuousClock()
         try await streamMessageInternal(sessionToken: session.token, accountScope: scope,
             messages: history + [Message(role: "user", content: question)], imageData: imageData, conversationHistory: [],
             round: 0, island: true) { chunk in
-                if case .text(let delta) = chunk {
-                    answer += delta
-                    if imageData == nil, LiveActivityService.showsVoiceText, answer.utf8.count >= 24,
+                answer.receive(chunk)
+                if case .text = chunk {
+                    if imageData == nil, LiveActivityService.showsVoiceText, answer.text.utf8.count >= 24,
                        lastPreview.map({ $0.duration(to: clock.now) >= .milliseconds(1400) }) ?? true {
                         lastPreview = clock.now
-                        LiveActivityService.shared.previewAnswer(ReplyText.display(answer, streaming: true), scope: scope)
+                        LiveActivityService.shared.previewAnswer(ReplyText.display(answer.text, streaming: true), scope: scope)
                     }
                 }
                 if case .resetReply = chunk {
                     if lastPreview != nil { LiveActivityService.shared.previewAnswer("", scope: scope) }
-                    answer = ""
                     lastPreview = nil
                 }
-                if case .replaceText(let replacement) = chunk { answer = replacement }
             }
-        return ReplyText.display(answer)
+        return answer
     }
 
     // Internal recursive method for tool-use agentic loop
@@ -463,6 +480,7 @@ final class ClaudeService: ReplyStreaming {
         let latestText = messages.last(where: { $0.role == "user" })?.content ?? ""
         let reviewingMemory = !island && round == 0 && ["remember that", "remember my", "remember this", "save this to memory", "update my memory"]
             .contains { MemoryIdentity.mentions($0, in: latestText) }
+        if reviewingMemory { onChunk(.memoryReferences([])) }
         let deliverChunk: @MainActor @Sendable (StreamChunk) -> Void = { chunk in
             if reviewingMemory, case .text = chunk { return }
             onChunk(chunk)
@@ -723,6 +741,9 @@ final class ClaudeService: ReplyStreaming {
             let result: String
             switch call.name {
             case "remember_fact":
+                // Protect both sides before the approval sheet is displayed,
+                // even if the user cancels or the session is interrupted.
+                onChunk(.memoryReferences([]))
                 let answer = await ToolsService.shared.reviewFact(input: input, userText: userText, accountScope: accountScope)
                 try Task.checkCancellation()
                 guard StorageService.shared.accountScope == accountScope else { throw ClaudeError.signInRequired }

@@ -39,9 +39,13 @@ class AuthRepository private constructor(private val context: android.app.Applic
 
     internal suspend fun installPlayProof(expected: String, value: PlayProof) = mutex.withLock {
         check(owner() == expected && user.value?.isDemo == false)
-        check(value.headerFor(expected, java.time.Instant.now()) != null)
+        check(value.validFor(expected, java.time.Instant.now()))
         playProof = value
     }
+
+    internal fun hasPlayProof(expected: String): Boolean =
+        user.value?.id == expected && user.value?.isDemo == false &&
+            playProof?.validFor(expected, java.time.Instant.now()) == true
 
     internal fun playHeader(expected: String): String? =
         if (user.value?.id == expected && user.value?.isDemo == false)

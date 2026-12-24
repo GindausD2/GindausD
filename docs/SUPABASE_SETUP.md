@@ -47,6 +47,12 @@ This project's URL and public key are already populated. Set `DEVELOPMENT_TEAM` 
 
 For the backend, set `SUPABASE_URL` to the API URL above and `SUPABASE_ANON_KEY` to the same publishable key. The variable retains its compatibility name but accepts the modern publishable key. No service-role key is needed. The backend now uses OpenAI and is deployed to the max-api Edge Function. Its OpenAI secret is now present; OpenAI accepted the credential and returned the configured model from its model-retrieval endpoint. Generation permissions/billing/quota and authenticated native streaming remain unverified; see [OpenAI setup](OPENAI_SETUP.md).
 
+## Google Play restoration
+
+The Android client can restore an existing acknowledged subscription. It has no checkout flow. Bundle `backend/play-subscriptions.mjs` with the shared handler in both Edge functions. Configure the allowed products in `MAX_PLAY_PRODUCT_IDS` and the service identity in `MAX_PLAY_SERVICE_EMAIL` and `MAX_PLAY_PRIVATE_KEY` on the server. Confirm its Google Play access for `com.gindausd.max`. Keep test purchase acceptance restricted to isolated testing. The production Edge function rejects test purchases even if the beta flag is shared.
+
+Before querying Play, the client checks for the JSON boolean `playRestoreConfigured` at `/health`. A missing or false value leaves the purchase data on the device. A true value indicates that local configuration is present, including a readable signing key. It cannot establish Play access or entitlement. Validate a real, account-bound restore on the authorized test track and repeat with a second account, a cancelled subscription and expired access. Verify Apple restoration against the same deployment before promotion.
+
 ## Apple sign-in is enabled; signed-device testing remains
 
 ### Guest demo configuration

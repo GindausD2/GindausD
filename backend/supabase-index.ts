@@ -13,7 +13,8 @@ const env = {
   MAX_PLAY_PRODUCT_IDS: Deno.env.get('MAX_PLAY_PRODUCT_IDS') ?? '',
   MAX_PLAY_SERVICE_EMAIL: Deno.env.get('MAX_PLAY_SERVICE_EMAIL') ?? '',
   MAX_PLAY_PRIVATE_KEY: Deno.env.get('MAX_PLAY_PRIVATE_KEY') ?? '',
-  MAX_PLAY_ALLOW_TEST_PURCHASES: Deno.env.get('MAX_PLAY_ALLOW_TEST_PURCHASES') ?? 'false',
+  // Production and beta can share one Supabase secret store.
+  MAX_PLAY_ALLOW_TEST_PURCHASES: 'false',
   OPENAI_TRANSCRIBE_MODEL: Deno.env.get('OPENAI_TRANSCRIBE_MODEL') ?? 'gpt-transcribe',
   OPENAI_VOICE_MODEL: Deno.env.get('OPENAI_VOICE_MODEL') ?? 'gpt-realtime-2.1-mini',
   APPLE_STORE_ENVIRONMENT: Deno.env.get('APPLE_STORE_ENVIRONMENT') ?? 'Production',

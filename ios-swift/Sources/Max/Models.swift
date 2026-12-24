@@ -25,6 +25,31 @@ struct Message: Identifiable, Codable {
         role == "assistant" ? ReplyText.display(content, streaming: isStreaming) : content
     }
 
+    // A memory exchange stays visible in local chat. Earlier versions saved
+    // some tool replies with only a reference or the native save receipt.
+    private var memoryToolReply: Bool {
+        role == "assistant" && (memoryReferences != nil || content.hasPrefix("Saved in Memory ("))
+    }
+
+    static func nonprivateHistory(_ messages: [Message]) -> [Message] {
+        messages.indices.compactMap { i in
+            let message = messages[i]
+            guard message.isPrivateRecall != true, !message.memoryToolReply else { return nil }
+            // Old user messages did not carry a privacy flag. Exclude the
+            // request paired with the private answer, not other exchanges.
+            if message.role == "user", i + 1 < messages.count, messages[i + 1].memoryToolReply { return nil }
+            return message
+        }
+    }
+
+    static func protectMemoryTurn(_ messages: inout [Message], replyAt index: Int) {
+        guard messages.indices.contains(index), messages[index].role == "assistant" else { return }
+        messages[index].isPrivateRecall = true
+        if index > 0, messages[index - 1].role == "user" {
+            messages[index - 1].isPrivateRecall = true
+        }
+    }
+
     init(id: String = UUID().uuidString, role: String, content: String, timestamp: Date = Date(), isStreaming: Bool = false) {
         self.id = id
         self.role = role

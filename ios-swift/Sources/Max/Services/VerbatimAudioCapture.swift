@@ -100,14 +100,25 @@ final class VerbatimAudioCapture: @unchecked Sendable {
 @MainActor
 final class SpeechRecognitionFinish {
     private var finished = false
+    private var finalText: String?
     private var waiter: CheckedContinuation<Void, Never>?
     private var deadline: Task<Void, Never>?
 
-    func complete() {
+    func complete(finalTranscript: String? = nil) {
+        guard !finished else { return }
         finished = true
+        finalText = finalTranscript
         deadline?.cancel(); deadline = nil
         let pending = waiter; waiter = nil
         pending?.resume()
+    }
+
+    // A preview may be revised, even if it currently reads “confirm”.
+    // An error, empty final or deadline cannot authorize a pending action.
+    func islandText(preview: String, requireFinal: Bool) -> String? {
+        let value = finalText ?? (requireFinal ? "" : preview)
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     func wait(timeout: Duration = .seconds(2)) async {

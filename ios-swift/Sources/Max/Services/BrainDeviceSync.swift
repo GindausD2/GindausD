@@ -23,7 +23,7 @@ enum BrainDeviceSync {
 
         @MainActor static func current(owner: UUID) -> Self {
             let store = StorageService.shared
-            let messages = store.loadMessages().filter(BrainDeviceSync.eligible)
+            let messages = Message.nonprivateHistory(store.loadMessages()).filter(BrainDeviceSync.eligible)
             return .init(owner: owner, appearance: store.loadSettings().colorScheme,
                          cards: store.loadMemoryCards(), messages: messages)
         }
@@ -144,9 +144,9 @@ enum BrainDeviceSync {
                     for id in removed { graph.removeReferences(to: "card:" + id) }
                 }
             }
-            if !value.messages.isEmpty {
+            var history = Message.nonprivateHistory(value.messages)
+            if !history.isEmpty {
                 // Import into History instead of replacing an active conversation or feeding it to a model.
-                var history = value.messages
                 for i in history.indices { history[i].isPrivateRecall = true }
                 store.saveConversation(Conversation(id: "ipad-" + hash(existing).prefix(12).map { String(format: "%02x", $0) }.joined(),
                     title: "Reviewed device handoff", messages: history, startedAt: history.first?.timestamp ?? Date(), updatedAt: Date()))

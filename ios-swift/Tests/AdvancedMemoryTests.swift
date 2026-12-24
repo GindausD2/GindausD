@@ -186,4 +186,60 @@ final class AdvancedMemoryTests: XCTestCase {
             XCTAssertEqual(store.recallFacts().first?.revisions?.first?.value, "Designer")
         }
     }
+
+    func testLegacyMemoryToolPairsStayOutOfPromptsAndDeviceSnapshots() async throws {
+        try await isolated { store, scope in
+            let ordinary = [Message(role: "user", content: "What is a rainbow?"),
+                            Message(role: "assistant", content: "An optical phenomenon.")]
+            var lookup = Message(role: "assistant", content: "Your work schedule is private.")
+            lookup.memoryReferences = ["fact"]
+            let save = Message(role: "assistant", content: "Saved in Memory (Personal): job — Architect")
+            let next = Message(role: "user", content: "How about a sunset?")
+            let history = ordinary + [
+                Message(role: "user", content: "Check my schedule"), lookup,
+                Message(role: "user", content: "Remember my job is Architect"), save, next
+            ]
+            store.saveMessages(history)
+            let expected = (ordinary + [next]).map(\.id)
+            XCTAssertEqual(BrainDeviceSync.Payload.current(owner: UUID()).messages.map(\.id), expected)
+            store.setMemoryEnabled(false, accountScope: scope)
+            XCTAssertEqual(Message.nonprivateHistory(store.loadMessages()).map(\.id), expected)
+            XCTAssertEqual(store.loadMessages().map(\.id), history.map(\.id))
+        }
+    }
+
+    func testReviewPrivacySurvivesReplacementAndReload() async throws {
+        var exchange = [Message(role: "user", content: "Remember my color"),
+                        Message(role: "assistant", content: "", isStreaming: true)]
+        Message.protectMemoryTurn(&exchange, replyAt: 1)
+        XCTAssertTrue(Message.nonprivateHistory(Array(exchange.prefix(1))).isEmpty)
+        exchange[1].memoryReferences = nil
+        exchange[1].content = "Nothing was saved."
+        exchange[1].isStreaming = false
+        let decoded = try JSONDecoder().decode([Message].self, from: JSONEncoder().encode(exchange))
+        XCTAssertTrue(decoded.allSatisfy { $0.isPrivateRecall == true })
+        XCTAssertTrue(Message.nonprivateHistory(decoded).isEmpty)
+    }
+
+    func testIslandDoesNotCarryMemoryRepliesAcrossTurns() async {
+        for ids: [String] in [[], ["source"]] {
+            var reply = IslandModelReply()
+            reply.receive(.text("Checking"))
+            reply.receive(.memoryReferences(ids))
+            reply.receive(.resetReply)
+            reply.receive(.text("A private answer"))
+            reply.receive(.done)
+            XCTAssertEqual(reply.text, "A private answer")
+            XCTAssertFalse(reply.canHandoff)
+        }
+        var normal = IslandModelReply()
+        normal.receive(.text("Checking"))
+        normal.receive(.resetReply)
+        normal.receive(.text("Sunny"))
+        normal.receive(.text(" today"))
+        XCTAssertEqual(normal.text, "Sunny today")
+        XCTAssertTrue(normal.canHandoff)
+        normal.receive(.replaceText("Say Confirm or Cancel."))
+        XCTAssertFalse(normal.canHandoff)
+    }
 }

@@ -1,6 +1,6 @@
 # Agent Connect developer preview
 
-Only a Debug Mac build includes this local Codex review sheet. Release builds retain manual draft transfer. WebSocket support and named permission profiles are experimental. No provider credential or sign-in flow belongs in Max.
+Only a Debug Mac build includes this local Codex review sheet. Run `bash scripts/generate-project.sh` from `ios-swift` to generate the Debug property list with a transport exception limited to the loopback address 127.0.0.1. Release builds retain manual draft transfer and use the original property list. WebSocket support and named permission profiles are experimental. No provider credential or sign-in flow belongs in Max.
 
 1. Use a trusted, clean copy of one project under your home directory. Exclude secrets, symlinks, project configuration and untrusted instructions. In a separate, isolated Codex environment, keep MCP servers, plugins, apps, hooks and external integrations disabled. The local server is trusted and enforces the sandbox. The client cannot audit code running inside the server.
 2. Start your own already authenticated Codex app-server using a fresh, random, owner-readable capability token file outside the workspace. Use at least 32 random bytes encoded as hex. Verify the listener is yours before entering its token. Never paste a provider API key or ChatGPT credentials.

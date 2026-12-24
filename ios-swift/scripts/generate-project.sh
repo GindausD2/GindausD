@@ -16,3 +16,16 @@ fi
 
 printf 'Generating Max.xcodeproj from %s\n' "$selected_spec"
 xcodegen generate --spec "$selected_spec"
+
+# Keep the optional local Codex WebSocket exception out of release builds.
+# Derive this file from the selected spec to preserve SDK-specific entries.
+python3 - <<'PY'
+import pathlib, plistlib
+folder = pathlib.Path("Configuration")
+info = plistlib.loads((folder / "MaxMac-Info.plist").read_bytes())
+ats = info.setdefault("NSAppTransportSecurity", {})
+ats.setdefault("NSExceptionDomains", {})["127.0.0.1"] = {
+    "NSExceptionAllowsInsecureHTTPLoads": True
+}
+(folder / "MaxMac-Debug-Info.plist").write_bytes(plistlib.dumps(info))
+PY

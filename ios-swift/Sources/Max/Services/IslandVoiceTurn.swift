@@ -312,8 +312,8 @@ final class IslandVoiceTurn {
         }
         if screen == nil, let (answer, _) = storage.answerKnownFact(question) { return answer }
         let reply = try await ClaudeService.shared.islandAnswer(question, scope: scope, history: history, imageData: screen)
-        answeredByModel = true
-        return reply
+        answeredByModel = reply.canHandoff
+        return ReplyText.display(reply.text)
     }
 
     static func requestsScreen(_ question: String) -> Bool {
@@ -677,7 +677,7 @@ final class IslandVoiceTurn {
             try await Task.sleep(for: .milliseconds(120))
         }
         try beginReply()
-        return await voice.finishIslandQuestion()
+        return await voice.finishIslandQuestion(requireFinal: awaitingConfirmation)
     }
 
     static func meter(_ level: CGFloat) -> UInt8 {

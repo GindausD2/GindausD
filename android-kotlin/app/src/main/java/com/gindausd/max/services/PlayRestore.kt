@@ -11,6 +11,10 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -22,8 +26,10 @@ import org.json.JSONObject
 internal class PlayProof private constructor(
     private val owner: String, private val raw: String, private val expiry: Instant
 ) {
+    fun validFor(current: String, now: Instant): Boolean = owner == current && now < expiry
+
     fun headerFor(current: String, now: Instant): String? =
-        if (owner == current && now < expiry) "play:$raw" else null
+        if (validFor(current, now)) "play:$raw" else null
 
     companion object {
         private val tokenPattern = Regex("[A-Za-z0-9._~:+=-]{1,4096}")
@@ -52,10 +58,40 @@ internal class PlayProof private constructor(
     }
 }
 
+internal class PlayRestoreUnavailable : IOException()
+
 /** Restoration only. No purchase, acknowledgement, cancellation or automated Play access. */
 internal object PlayRestore {
     private val network = OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+
+    // Never ask Play for purchases until this deployment explicitly advertises restore.
+    // The public capability request carries no user, authorization or transaction data.
+    internal suspend fun checkedBase(baseUrl: String, client: OkHttpClient = network): HttpUrl =
+        withContext(Dispatchers.IO) {
+            try {
+                val base = requireNotNull(baseUrl.trimEnd('/').toHttpUrlOrNull())
+                require(base.isHttps && base.username.isEmpty() && base.password.isEmpty() &&
+                    base.query == null && base.fragment == null)
+                val request = Request.Builder().url(base.newBuilder().addPathSegment("health").build())
+                    .header("Accept", "application/json").header("Cache-Control", "no-store").get().build()
+                client.newCall(request).execute().use { response ->
+                    require(response.code == 200)
+                    val body = checkNotNull(response.body)
+                    val type = body.contentType()
+                    require(type?.type == "application" && type.subtype == "json")
+                    val source = body.source()
+                    require(!source.request(16_385L))
+                    val flags = Json.parseToJsonElement(source.readUtf8()).jsonObject
+                    require(flags["playRestoreConfigured"] == JsonPrimitive(true))
+                }
+                base
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                throw PlayRestoreUnavailable()
+            }
+        }
 
     private suspend fun purchases(app: Context): List<Purchase> = withContext(Dispatchers.Main.immediate) {
         val result = CompletableDeferred<List<Purchase>>()
@@ -92,6 +128,8 @@ internal object PlayRestore {
     suspend fun restore(context: Context, auth: AuthRepository, owner: String): Boolean {
         check(context.packageName == "com.gindausd.max")
         check(auth.owner() == owner && auth.currentUser.value?.isDemo == false)
+        val base = checkedBase(Config.MAX_API_BASE_URL)
+        check(auth.owner() == owner && auth.currentUser.value?.isDemo == false)
         val candidates = purchases(context.applicationContext).filter { item ->
             item.packageName == context.packageName && PlayProof.candidate(owner,
                 item.accountIdentifiers?.obfuscatedAccountId,
@@ -100,9 +138,6 @@ internal object PlayRestore {
         }
         if (candidates.isEmpty()) return false
         val authToken = auth.accessToken(owner) ?: throw IOException()
-        val base = requireNotNull(Config.MAX_API_BASE_URL.trimEnd('/').toHttpUrlOrNull())
-        require(base.isHttps && base.username.isEmpty() && base.password.isEmpty() &&
-            base.query == null && base.fragment == null)
         for (item in candidates.take(5)) {
             val verified = withContext(Dispatchers.IO) {
                 check(auth.owner() == owner && auth.currentUser.value?.isDemo == false)

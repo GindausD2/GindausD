@@ -554,9 +554,9 @@ private fun PlayAccess(auth: AuthRepository, owner: String) {
     val scope = rememberCoroutineScope()
     var checking by remember(owner) { mutableStateOf(false) }
     var message by remember(owner) { mutableStateOf<String?>(null) }
-    var restored by remember(owner) { mutableStateOf(auth.playHeader(owner) != null) }
-    LaunchedEffect(checking, auth.playHeader(owner) != null) {
-        if (!checking) restored = auth.playHeader(owner) != null
+    var restored by remember(owner) { mutableStateOf(auth.hasPlayProof(owner)) }
+    LaunchedEffect(checking, auth.hasPlayProof(owner)) {
+        if (!checking) restored = auth.hasPlayProof(owner)
     }
     SectionHeader("GOOGLE PLAY")
     Text("Restore an existing Max subscription for this session. Max checks matching purchases with Google Play and sends purchase proof to the Max server. No purchase will be made.",
@@ -574,6 +574,8 @@ private fun PlayAccess(auth: AuthRepository, owner: String) {
                     restored = com.gindausd.max.services.PlayRestore.restore(context, auth, owner)
                     message = if (restored) "Verified for this session. Cloud chat still needs your permission."
                         else "No matching active subscription was verified."
+                } catch (_: com.gindausd.max.services.PlayRestoreUnavailable) {
+                    message = "Max can’t restore Google Play subscriptions right now. No purchases were checked or shared. Try again later."
                 } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
                     message = "Google Play did not respond. Try again."
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }

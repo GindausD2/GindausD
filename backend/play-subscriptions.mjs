@@ -77,11 +77,17 @@ export function createPlaySubscriptionVerifier({ env = process.env, now = Date.n
   const email = env.MAX_PLAY_SERVICE_EMAIL?.trim();
   const allowTest = env.MAX_PLAY_ALLOW_TEST_PURCHASES === 'true';
   let key, cached, pending;
+  // Evaluate once, locally. A bad Play setting must not break the Apple API
+  // or make health checks contact OAuth or Android Publisher.
+  if (products.size && email && /^[^\s@]+@[^\s@]+$/.test(email) && env.MAX_PLAY_PRIVATE_KEY) {
+    try {
+      const parsed = createPrivateKey(env.MAX_PLAY_PRIVATE_KEY.replaceAll('\\n', '\n'));
+      if (parsed.asymmetricKeyType === 'rsa') key = parsed;
+    } catch { /* unavailable, with no key material in logs */ }
+  }
   async function credentials() {
     if (cached && now() < cached.until) return cached;
-    if (!products.size || !email || !env.MAX_PLAY_PRIVATE_KEY) throw new SubscriptionUnavailable();
-    key ??= createPrivateKey(env.MAX_PLAY_PRIVATE_KEY.replaceAll('\\n', '\n'));
-    if (key.asymmetricKeyType !== 'rsa') throw new SubscriptionUnavailable();
+    if (!key) throw new SubscriptionUnavailable();
     // Coalesce concurrent OAuth requests, never cache a user's entitlement.
     pending ??= authorize({ email, key, now, fetchImpl })
       .then(result => { cached = result; return result; })
@@ -89,7 +95,7 @@ export function createPlaySubscriptionVerifier({ env = process.env, now = Date.n
     return pending;
   }
 
-  return async function verifyPlay(token, userID, signal) {
+  async function verifyPlay(token, userID, signal) {
     if (typeof userID !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(userID) ||
         typeof token !== 'string' || token.length > 4096 || !/[A-Za-z0-9]/.test(token) ||
         /[^A-Za-z0-9._~:+=-]/.test(token)) return null;
@@ -112,5 +118,6 @@ export function createPlaySubscriptionVerifier({ env = process.env, now = Date.n
       // Do not forward upstream exceptions, response bodies or error metadata.
       throw new SubscriptionUnavailable();
     }
-  };
+  }
+  return Object.assign(verifyPlay, { configured: Boolean(key) });
 }

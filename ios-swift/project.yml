@@ -154,6 +154,9 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Configuration/MaxMac.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Debug:
+          INFOPLIST_FILE: Configuration/MaxMac-Debug-Info.plist
   MaxTests:
     type: bundle.unit-test
     platform: iOS

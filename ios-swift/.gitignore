@@ -1,4 +1,5 @@
 Configuration/Public.xcconfig
+Configuration/MaxMac-Debug-Info.plist
 *.xcodeproj/
 DerivedData/
 .build/

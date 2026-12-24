@@ -50,7 +50,18 @@ export function createHandler({ env = process.env, fetchImpl = fetch, log = cons
     if (transcription) return transcription;
     const companion = await companionAPI(request);
     if (companion) return companion;
-    if (url.pathname === '/health' && request.method === 'GET') return Response.json({ service: 'max', status: 'running', aiConfigured: Boolean(env.OPENAI_API_KEY?.trim()), authConfigured: Boolean(env.SUPABASE_URL?.trim() && env.SUPABASE_ANON_KEY?.trim()) });
+    if (url.pathname === '/health' && request.method === 'GET') {
+      let authConfigured = false;
+      try {
+        const auth = new URL(env.SUPABASE_URL);
+        authConfigured = auth.protocol === 'https:' && !auth.username && !auth.password &&
+          !auth.search && !auth.hash && Boolean(env.SUPABASE_ANON_KEY?.trim());
+      } catch { /* no valid auth endpoint */ }
+      return Response.json({
+        service: 'max', status: 'running', aiConfigured: Boolean(env.OPENAI_API_KEY?.trim()),
+        authConfigured, playRestoreConfigured: authConfigured && verifyPlay.configured,
+      }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     if (url.pathname !== '/v1/messages') return json(404, 'Not found');
     if (request.method !== 'POST') return json(405, 'Use POST');
     let base;

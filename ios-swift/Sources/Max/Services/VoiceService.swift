@@ -224,7 +224,9 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
                         if !recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             self.transcript = recognized
                         }
-                        if result.isFinal { self.recognitionFinish.complete() }
+                        if result.isFinal {
+                            self.recognitionFinish.complete(finalTranscript: error == nil ? recognized : nil)
+                        }
                         self.silenceTask?.cancel()
                         if !island, self.isRecording, self.onUtteranceEnd != nil, !self.transcript.isEmpty {
                             self.silenceTask = Task { @MainActor [weak self] in
@@ -282,7 +284,7 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
         catch { stopRecording(); throw error }
     }
 
-    func finishIslandQuestion() async -> String? {
+    func finishIslandQuestion(requireFinal: Bool) async -> String? {
         guard isRecording, let request = recognitionRequest else { return nil }
         let id = recognitionID
         audioEngine.stop()
@@ -290,11 +292,11 @@ final class VoiceService: NSObject, ObservableObject, VoiceCapturing, ReplyPlayi
         request.endAudio()
         isRecording = false
         inputLevel = 0
-        await recognitionFinish.wait(timeout: .seconds(1))
+        await recognitionFinish.wait(timeout: requireFinal ? .seconds(2) : .seconds(1))
         guard recognitionID == id, !Task.isCancelled else { return nil }
-        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = recognitionFinish.islandText(preview: transcript, requireFinal: requireFinal)
         stopRecording()
-        return text.isEmpty ? nil : text
+        return text
     }
 
     func stopAndTranscribe() async -> String? {

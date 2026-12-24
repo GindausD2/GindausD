@@ -22,7 +22,7 @@ test('edge routing preserves request body and verified bearer token before OpenA
 test('edge health reports missing provider configuration without exposing secrets', async () => {
   const handler = createEdgeHandler(createHandler({ env: {}, fetchImpl: () => { throw Error('not expected'); } }));
   const response = await handler(new Request('https://max.example/functions/v1/max-api/health'));
-  assert.deepEqual(await response.json(), { service: 'max', status: 'running', aiConfigured: false, authConfigured: false });
+  assert.deepEqual(await response.json(), { service: 'max', status: 'running', aiConfigured: false, authConfigured: false, playRestoreConfigured: false });
   assert.equal((await handler(new Request('https://max.example/max-api-wrong/health'))).status, 404);
 });
 test('edge conversation without a session cannot call auth, quota or provider', async () => {

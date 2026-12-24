@@ -67,7 +67,20 @@ final class SpeechRecognitionFinishTests: XCTestCase {
     func testMissingFinalCallbackHasBoundedTimeout() async {
         let finish = SpeechRecognitionFinish()
         await finish.wait(timeout: .milliseconds(20))
-        finish.complete()
+        finish.complete(finalTranscript: "Confirm")
+        XCTAssertNil(finish.islandText(preview: "Confirm", requireFinal: true))
+        XCTAssertEqual(finish.islandText(preview: "Weather", requireFinal: false), "Weather")
+    }
+
+    func testOnlyFinalWordsCanApproveAnIslandAction() async {
+        for finalWords in [nil, "   ", "Cancel", " Confirm. "] as [String?] {
+            let finish = SpeechRecognitionFinish()
+            finish.complete(finalTranscript: finalWords)
+            await finish.wait()
+            let text = finish.islandText(preview: "Confirm", requireFinal: true)
+            if finalWords == nil || finalWords == "   " { XCTAssertNil(text) }
+            else { XCTAssertEqual(text, finalWords?.trimmingCharacters(in: .whitespaces)) }
+        }
     }
 
     func testCancellationUnblocksWaiter() async {

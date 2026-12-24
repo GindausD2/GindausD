@@ -2036,7 +2036,9 @@ final class HomeViewModel: ObservableObject {
         var shareWithWidget = imageData == nil && !IslandMailSession.shared.hidesInput(userText)
 
         // Keep the last 40 messages (20 exchanges) to stay within token limits
-        let appHistory = messages.filter { $0.id != streamId && $0.isPrivateRecall != true && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let appHistory = Message.nonprivateHistory(messages).filter {
+            $0.id != streamId && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         let history: [Message]
         if let islandHandoffAt {
             let voiceHistory = IslandVoiceTurn.shared.context(for: storage.accountScope)
@@ -2059,8 +2061,12 @@ final class HomeViewModel: ObservableObject {
                 shareWithWidget = false
                 self.shareAppVoiceStream = false
                 if let index = self.messages.firstIndex(where: { $0.id == streamId }) {
+                    Message.protectMemoryTurn(&self.messages, replyAt: index)
                     let existing = self.messages[index].memoryReferences ?? []
                     self.messages[index].memoryReferences = existing + ids.filter { !existing.contains($0) }
+                    // The native approval sheet can outlive this stream.
+                    // Persist the request's privacy before waiting for review.
+                    self.storage.saveMessages(self.messages.filter { $0.id != streamId })
                 }
             case .replaceText(let text):
                 shareWithWidget = false

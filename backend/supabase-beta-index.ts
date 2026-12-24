@@ -44,13 +44,12 @@ const handle = createEdgeHandler(createHandler({ env, verifyPaid,
 }));
 
 // Separate Sandbox endpoint. It never accepts Production Apple transactions.
-Deno.serve((request: Request) => {
+Deno.serve(async (request: Request) => {
   const url = new URL(request.url);
   url.pathname = url.pathname.replace(/^(?:\/functions\/v1)?\/max-api-beta(?=\/|$)/, '/max-api');
   if (request.method === 'GET' && url.pathname === '/max-api/health') {
-    return Response.json({ service: 'max-beta', status: 'running', environment: 'Sandbox',
-      aiConfigured: Boolean(env.OPENAI_API_KEY.trim()),
-      authConfigured: Boolean(env.SUPABASE_URL.trim() && env.SUPABASE_ANON_KEY.trim()),
+    const health = await handle(new Request(url, request));
+    return Response.json({ ...await health.json(), service: 'max-beta', environment: 'Sandbox',
       billingConfigured: Boolean(env.APPLE_IAP_KEY_ID && env.APPLE_IAP_ISSUER_ID && env.APPLE_IAP_PRIVATE_KEY && env.APPLE_ROOT_CERTIFICATES_BASE64),
     }, { headers: { 'Cache-Control': 'no-store' } });
   }

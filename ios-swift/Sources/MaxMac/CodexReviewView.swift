@@ -1,4 +1,5 @@
 #if DEBUG && os(macOS)
+import Combine
 import Foundation
 import SwiftUI
 

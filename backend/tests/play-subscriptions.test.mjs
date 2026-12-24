@@ -67,9 +67,29 @@ function fixture(overrides = {}) {
       ...(consent && { 'X-Max-OpenAI-Consent': '1' }),
     },
   }));
+  f.health = () => handler(new Request('https://max.example/health'));
   f.restore = (signedTransaction = proof) => f.send('/v1/subscription', { signedTransaction });
   return f;
 }
+
+test('Play readiness requires usable local settings and never queries Google or exposes credentials', async () => {
+  for (const overrides of [
+    {}, { MAX_PLAY_PRODUCT_IDS: ' , ' }, { MAX_PLAY_SERVICE_EMAIL: 'bad' },
+    { MAX_PLAY_PRIVATE_KEY: 'bad' }, { MAX_PLAY_PRIVATE_KEY: '' },
+    { SUPABASE_URL: 'http://auth.example' }, { SUPABASE_ANON_KEY: ' ' },
+  ]) {
+    const f = fixture(overrides);
+    const response = await f.health();
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), {
+      service: 'max', status: 'running', aiConfigured: true,
+      authConfigured: !Object.keys(overrides).some(key => key.startsWith('SUPABASE_')),
+      playRestoreConfigured: Object.keys(overrides).length === 0,
+    });
+    assert.deepEqual([f.calls, f.apple, f.logs], [[], [], []]);
+  }
+});
 
 test('Play restoration binds the managed service assertion and production package to trusted destinations', async () => {
   const f = fixture();
