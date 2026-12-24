@@ -11,15 +11,19 @@ final class IslandSurfaceTests: XCTestCase {
         guard model.hasPrefix("MaxIslandTest-") else { throw XCTSkip("Disposable simulator required") }
         let duo = model.contains("-duo-")
         let confirmed = ProcessInfo.processInfo.environment["MAX_ISLAND_CAPTURE_STATE"] == "active:listening"
-        let app = XCUIApplication()
-        app.launchArguments = ["--duo-island-screenshot", "--island-ui-test"]
-        app.launch()
-        let marker = app.staticTexts["max-island-activity-state"]
-        let ready = marker.waitForExistence(timeout: 15) && marker.wait(
-            for: \.label, toEqual: "ActivityKit fixture · active:listening", timeout: 15)
-        guard ready || confirmed else {
-            try await photograph("00-Unconfirmed")
-            throw XCTSkip("No confirmed listening fixture, skipping system gestures.")
+        // capture-island.sh starts Max, reads back ActivityKit, then opens
+        // Settings. Relaunching Max here terminates the process under test.
+        // Keep a confirmed session intact, including on the Duo status rail.
+        if !confirmed {
+            let app = XCUIApplication()
+            app.launchArguments = ["--duo-island-screenshot", "--island-ui-test"]
+            app.launch()
+            let marker = app.staticTexts["max-island-activity-state"]
+            guard marker.waitForExistence(timeout: 15), marker.wait(
+                for: \.label, toEqual: "ActivityKit fixture · active:listening", timeout: 15) else {
+                try await photograph("00-Unconfirmed")
+                throw XCTSkip("No confirmed listening fixture, skipping system gestures.")
+            }
         }
 
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")

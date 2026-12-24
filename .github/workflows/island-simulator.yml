@@ -9,14 +9,15 @@ jobs:
   simulator:
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
-          - profile: iphone
-            runner: macos-15
-            xcode: '26.2'
           - profile: duo
             runner: xcode-27
             xcode: '27.1'
+          - profile: iphone
+            runner: macos-15
+            xcode: '26.2'
     name: Island · ${{ matrix.profile }}
     concurrency:
       group: max-island-${{ github.ref }}-${{ matrix.profile }}

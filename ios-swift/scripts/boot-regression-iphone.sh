@@ -16,7 +16,11 @@ for runtime, devices in inventory.items():
         continue
     for device in devices:
         if device.get("isAvailable") and device.get("deviceTypeIdentifier") == "com.apple.CoreSimulator.SimDeviceType.iPhone-16":
-            options.append((version, str(uuid.UUID(device["udid"]))))
+            # xcodebuild matches the identifier as a case-sensitive string.
+            # Validate it without lowercasing the value returned by simctl.
+            identifier = device["udid"]
+            if str(uuid.UUID(identifier)) == identifier.lower():
+                options.append((version, identifier))
 if not options:
     sys.exit("No available iPhone 16 simulator")
 print(max(options)[1])
