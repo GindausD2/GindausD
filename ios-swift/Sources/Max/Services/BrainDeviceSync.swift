@@ -21,7 +21,7 @@ enum BrainDeviceSync {
             return data
         }
 
-        static func current(owner: UUID) -> Self {
+        @MainActor static func current(owner: UUID) -> Self {
             let store = StorageService.shared
             let messages = store.loadMessages().filter {
                 !$0.isStreaming && $0.isPrivateRecall != true && $0.memoryReferences == nil &&

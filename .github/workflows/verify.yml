@@ -194,6 +194,10 @@ jobs:
         run: |
           xcodebuild -project Max.xcodeproj -scheme MaxMac -configuration Debug \
             -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Compile the Watch companion on the standard Apple SDK
+        run: |
+          xcodebuild -project Max.xcodeproj -scheme MaxWatch -configuration Debug \
+            -destination 'generic/platform=watchOS Simulator' CODE_SIGNING_ALLOWED=NO build
   ios-regressions:
     runs-on: macos-15
     timeout-minutes: 20
