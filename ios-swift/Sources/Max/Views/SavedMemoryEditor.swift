@@ -93,6 +93,10 @@ struct SavedMemoryEditor: View {
         case .fact(let fact): saved = storage.updateFact(id: fact.id, value: content, accountScope: accountScope)
         case .card(let card): saved = storage.updateMemoryCard(id: card.id, content: content, category: category, accountScope: accountScope)
         }
+        if saved {
+            LiveActivityService.shared.showReceipt(.init(kind: .memory, line1: "Memory updated",
+                line2: "Saved just now", iconName: "bookmark.fill"))
+        }
         finish(saved)
     }
     private func forget() {

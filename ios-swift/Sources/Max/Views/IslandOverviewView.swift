@@ -25,17 +25,22 @@ struct IslandOverviewView: View {
                                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                         VStack(spacing: 14) {
-                            HStack(spacing: 10) {
-                                MaxLogoView(width: 30)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("Max").font(.subheadline.weight(.semibold))
-                                    Text("Tap to speak").font(.caption).foregroundStyle(.white.opacity(0.7))
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    MaxLogoView(width: 22)
+                                    Spacer()
+                                    Text("Ready").font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "#BCEFFF"))
                                 }
-                                Spacer()
-                                Text("Ready").font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "#BCE8F5"))
+                                HStack {
+                                    Text("Tap Max to speak").font(.headline.bold())
+                                    Spacer()
+                                    Text("Type").font(.subheadline.weight(.medium)).foregroundStyle(Color(hex: "#BCEFFF"))
+                                }
                             }
-                            .padding(18).foregroundStyle(.white)
-                            .background(Color(hex: "#182126"), in: Capsule())
+                            .padding(.horizontal, 21).padding(.vertical, 17).foregroundStyle(.white)
+                            .background(Color.black, in: RoundedRectangle(cornerRadius: 31, style: .continuous))
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Example of Max when ready to listen")
                             Text("Preview").font(.caption).foregroundStyle(.secondary)
                         }
                         VStack(alignment: .leading, spacing: 10) {
@@ -51,7 +56,7 @@ struct IslandOverviewView: View {
                             Toggle("Show voice text on Live Activities", isOn: $showVoiceText)
                                 .padding(18)
                                 .onChange(of: showVoiceText) { _, value in LiveActivityService.showsVoiceText = value }
-                            Text("Shows spoken text, replies and recap titles on the Island and Lock Screen. Email drafts show only field completion. Island conversation history clears when the session ends.")
+                            Text("Show transcripts, replies, reminders and recap titles on the Island and Lock Screen for this account. Email drafts show only field completion. Tap Review to edit and send in Mail.")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding([.horizontal, .bottom], 18)
@@ -62,7 +67,7 @@ struct IslandOverviewView: View {
                             Button("iPhone settings") {
                                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                             }.buttonStyle(GlassPillButtonStyle())
-                            Text("A Live Activity is temporary; iOS controls when it ends. Run the shortcut again to start a new session. iPhones without Dynamic Island can use the Lock Screen. If Live Activities are off, open Max and tap Talk. A tap on the compact Island opens Max for voice.")
+                            Text("iOS controls when a Live Activity ends. Use the shortcut to start again. Tap the compact Island to speak or open the current task. On iPhone Duo, look along the right edge of the outer display. You can also use the Lock Screen or open Max and tap Talk.")
                                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                     }.padding(.horizontal, 22).padding(.vertical, 24)

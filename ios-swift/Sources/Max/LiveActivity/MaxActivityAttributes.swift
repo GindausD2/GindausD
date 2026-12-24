@@ -291,6 +291,7 @@ extension MaxActivityAttributes.ContentState {
             if let id = card.brainID { return URL(string: "maxapp://brain/\(id.uuidString)") }
             if let id = card.callRequestID { return URL(string: "maxapp://call/\(id.uuidString)") }
             if card.recap != nil { return URL(string: "maxapp://day") }
+            if card.kind == .reminder && card.reminderStage == .set { return URL(string: "maxapp://reminders") }
         }
         if let id = replyID { return URL(string: "maxapp://island-reply/\(id.uuidString)") }
         if !activeVoice && toolCard == nil && emailAlert != nil { return URL(string: "maxapp://inbox") }

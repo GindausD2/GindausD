@@ -125,7 +125,12 @@ struct LifeEventEditor: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") {
                             event.updatedAt = Date()
-                            if StorageService.shared.saveLifeEvent(event, scope: scope, replacing: existing) { onFinish(event.id); dismiss() }
+                            if StorageService.shared.saveLifeEvent(event, scope: scope, replacing: existing) {
+                                LiveActivityService.shared.showReceipt(.init(kind: .meeting,
+                                    line1: "Event saved", line2: "In Life Memory", iconName: "bookmark.fill"))
+                                onFinish(event.id)
+                                dismiss()
+                            }
                             else { error = "Check the details, memory setting and account. Deleted events cannot be restored by an old editor." }
                         }.disabled(!event.isValid)
                     }

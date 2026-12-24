@@ -36,9 +36,7 @@ final class NavigationPreviewService: NSObject, CLLocationManagerDelegate {
     static let shared = NavigationPreviewService()
 
     struct Preview {
-        let title: String
         let url: URL
-        let estimate: String?
 
         // Speech can use a cloud provider. Keep the destination, origin and
         // maneuver out of its input and out of reusable voice history.
@@ -137,26 +135,20 @@ final class NavigationPreviewService: NSObject, CLLocationManagerDelegate {
             item = items[index]
         }
         guard let url = Self.directionsURL(to: item.placemark.coordinate) else { return .failure(.unavailable) }
-        let title = item.name ?? query
-        var card = ToolCard(kind: .directions, line1: String(title.prefix(100)),
-                            line2: String((item.placemark.title ?? title).prefix(150)), iconName: "map.fill")
-        card.navigationID = id
-        card.navigationURL = url
+        var placeholder = ToolCard(kind: .directions, line1: "Open Apple Maps", line2: "", iconName: "map.fill")
+        placeholder.navigationID = id
+        placeholder.navigationURL = url
         requiresPreciseLocation = canRoute
         usesLocation = origin != nil || requiresPreciseLocation
-        if activity.hasActiveIsland { activity.showToolCard(card) }
-
-        // Publish a tappable destination immediately. If location or routing is
-        // unavailable, retain a destination-only map without a made-up route.
-        let route = await drivingRoute(to: item, card: &card)
-        guard valid(id, scope: scope) else { return .failure(.changed) }
-        if activity.isShowingNavigation(id) {
-            activity.updateNavigation(card)
+        if activity.hasActiveIsland {
+            // Results from Apple Maps are displayed only alongside their map.
+            // The tap target works immediately, even if no snapshot arrives.
+            activity.showToolCard(placeholder)
             updates = Task { [weak self] in
-                await self?.refresh(id: id, scope: scope, destination: item, initial: card, route: route)
+                await self?.refresh(id: id, scope: scope, destination: item, placeholder: placeholder)
             }
         }
-        return .success(Preview(title: title, url: url, estimate: card.routeSummary))
+        return .success(Preview(url: url))
     }
 
     // An exact unique place like "Apple Park" takes priority over related
@@ -219,24 +211,22 @@ final class NavigationPreviewService: NSObject, CLLocationManagerDelegate {
         return nil
     }
 
-    private func refresh(id: UUID, scope: String, destination: MKMapItem, initial: ToolCard, route: MKRoute?) async {
+    private func refresh(id: UUID, scope: String, destination: MKMapItem, placeholder: ToolCard) async {
         let activity = LiveActivityService.shared
         func visible() -> Bool { valid(id, scope: scope) && activity.isShowingNavigation(id) }
-        var card = initial
-        var current = route
+        let deadline = Date().addingTimeInterval(90)
         // No long-running location stream. At most two additional foreground
         // estimates within the original 90-second card, with no expiry extension.
         for pass in 0...2 {
-            if pass > 0 {
+            if pass > 0, UIApplication.shared.applicationState == .active {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
             }
             guard visible() else { return }
-            // MKMapSnapshotter can defer delivery until the next foreground.
-            // Never await its image on the voice or chat response path.
-            let resumed = UIApplication.shared.applicationState != .active
-            if resumed {
+            // MapKit can't deliver snapshots to an app in the background.
+            // Wake immediately on foreground without blocking the voice reply.
+            if UIApplication.shared.applicationState != .active {
                 var observation: NSObjectProtocol?
-                let active: Bool? = await NavigationRequest.run(seconds: 90 - Double(pass) * 30, start: { done in
+                let active: Bool? = await NavigationRequest.run(seconds: deadline.timeIntervalSinceNow, start: { done in
                     observation = NotificationCenter.default.addObserver(
                         forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
                     ) { _ in done(true) }
@@ -246,24 +236,26 @@ final class NavigationPreviewService: NSObject, CLLocationManagerDelegate {
                 guard active == true, visible() else { return }
             }
             guard UIApplication.shared.applicationState == .active else { continue }
-            if (pass > 0 || resumed), requiresPreciseLocation, canRoute {
-                card.routeSummary = nil
-                card.routeArrival = nil
-                card.routeInstruction = nil
-                card.routeAsOf = nil
-                current = await drivingRoute(to: destination, card: &card)
-                guard visible() else { return }
-                if current == nil { card.navigationPreview = nil }
-                activity.updateNavigation(card)
+            var card = placeholder
+            card.line1 = String((destination.name ?? "Destination").prefix(100))
+            card.line2 = String((destination.placemark.title ?? "").prefix(150))
+            var route: MKRoute?
+            if requiresPreciseLocation && canRoute {
+                route = await drivingRoute(to: destination, card: &card)
             }
-            guard let image = await NavigationSnapshot.image(destination: destination.placemark.coordinate,
-                                                             route: current?.polyline),
+            guard visible() else { return }
+            guard UIApplication.shared.applicationState == .active,
+                  let image = await NavigationSnapshot.image(destination: destination.placemark.coordinate,
+                                                             route: route?.polyline),
                   visible(), UIApplication.shared.applicationState == .active,
-                  current == nil || canRoute,
-                  let preview = NavigationSnapshot.store(image) else { continue }
+                  route == nil || canRoute,
+                  let preview = NavigationSnapshot.store(image) else {
+                if visible() { activity.updateNavigation(placeholder) }
+                continue
+            }
             card.navigationPreview = preview
             activity.updateNavigation(card)
-            if !usesLocation || !canRoute { return }
+            if !requiresPreciseLocation { return }
         }
     }
 }

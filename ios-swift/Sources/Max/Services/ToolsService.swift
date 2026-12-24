@@ -354,8 +354,8 @@ final class ToolsService {
                 "fireDate": isoFormatter.string(from: rem.fireDate)
             ]
         }
-        LiveActivityService.shared.showToolCard(.init(kind: .reminder, line1: today ? "Today’s reminders" : "Reminders",
-            line2: "\(upcoming.count) open", iconName: "checklist"))
+        LiveActivityService.shared.showToolCard(.init(kind: .reminder,
+            line1: today ? "\(upcoming.count) open today" : "\(upcoming.count) open", line2: "", iconName: "checklist"))
         return encodeResult(["reminders": mapped, "count": upcoming.count, "moreResults": upcoming.count > mapped.count])
     }
 
@@ -699,13 +699,14 @@ final class ToolsService {
         let spoken = phrase
             .replacingOccurrences(of: #"^(?:(?:hey\s+)?max[,! ]+)?(?:please\s+)?"#, with: "", options: options)
             .replacingOccurrences(of: #"(?:,?\s+please)?[.!?]*$"#, with: "", options: options)
+        let command = #"^(?:take me to|(?:(?:can|could|would) you (?:please )?)?(?:navigate to|(?:set|start) (?:a )?navigation to|(?:give me |get (?:me )?|show me )?(?:driving )?directions to))\s+"#
+        if let prefix = spoken.range(of: command, options: options) {
+            let name = spoken[prefix.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
+        }
         let find = #"^(?:find|show me|where is|where's) (?:me )?(?:a |the )?(.+)$"#
         let query = spoken.replacingOccurrences(of: find, with: "$1", options: options)
-        if query != spoken, nearbySearchTerm(query) != nil { return query }
-        let command = #"^(?:take me to|(?:(?:can|could|would) you (?:please )?)?(?:navigate to|(?:set|start) navigation to|(?:give me |get (?:me )?|show me )?(?:driving )?directions to))\s+"#
-        guard let prefix = spoken.range(of: command, options: options) else { return nil }
-        let name = spoken[prefix.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? nil : name
+        return query != spoken && nearbySearchTerm(query) != nil ? query : nil
     }
 
     static func nearbySearchTerm(_ input: String) -> String? {
@@ -730,11 +731,8 @@ final class ToolsService {
             return encodeResult(["error": "Ask for a destination."])
         }
         switch await NavigationPreviewService.shared.preview(destination) {
-        case .success(let preview):
-            var result: [String: Any] = ["success": true, "destination": preview.title,
-                "message": "Tap the preview for directions in Apple Maps. Navigation has not started."]
-            if let estimate = preview.estimate { result["routeEstimate"] = estimate }
-            return encodeResult(result)
+        case .success:
+            return encodeResult(["success": true, "message": "Tap the preview for directions in Apple Maps. Navigation has not started."])
         case .failure(let issue):
             return encodeResult(["error": issue.rawValue])
         }

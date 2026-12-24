@@ -58,6 +58,11 @@ final class IslandMailSession {
     var collecting: Bool { draft?.progress.complete == false }
     private var expiry: Task<Void, Never>?
 
+    func canReceiveField(scope: String, now: Date = .now) -> Bool {
+        guard let draft else { return false }
+        return draft.scope == scope && now < draft.expires && !draft.progress.complete
+    }
+
     func reset() {
         expiry?.cancel()
         expiry = nil

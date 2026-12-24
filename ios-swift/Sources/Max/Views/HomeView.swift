@@ -1481,7 +1481,7 @@ final class HomeViewModel: ObservableObject {
         inputText = ""
         prefersTextReplyForDraft = false
         let displayText = text.isEmpty ? "What do you see in this image?" : text
-        addUserMessage(displayText)
+        addUserMessage(displayText, includesImage: imageData != nil)
         streamResponse(userText: displayText, imageData: imageData, allowSpeech: allowSpeech)
         return true
     }
@@ -1779,9 +1779,9 @@ final class HomeViewModel: ObservableObject {
 
     private func stopSpeaking() { endConversation() }
 
-    private func addUserMessage(_ text: String) {
+    private func addUserMessage(_ text: String, includesImage: Bool = false) {
         var msg = Message(role: "user", content: text)
-        if ToolsService.navigationDestination(in: text) != nil { msg.isPrivateRecall = true }
+        if !includesImage, ToolsService.navigationDestination(in: text) != nil { msg.isPrivateRecall = true }
         messages.append(msg)
         storage.saveMessages(messages)
     }
@@ -1920,8 +1920,7 @@ final class HomeViewModel: ObservableObject {
                 let spoken: String
                 switch result {
                 case .success(let preview):
-                    let estimate = preview.estimate.map { "\n\($0) by car" } ?? ""
-                    reply = Message(role: "assistant", content: preview.title + estimate)
+                    reply = Message(role: "assistant", content: "Ready to open directions in Apple Maps.")
                     self.directions = (scope, reply.id, preview.url)
                     spoken = preview.spoken
                 case .failure(let issue):

@@ -326,6 +326,8 @@ struct ThoughtsView: View {
             try? store.clearRecoveryDraft(expectedScope: draftScope)
             selectedID = thought.id
             #if os(iOS)
+            LiveActivityService.shared.showReceipt(.init(kind: .thought, line1: "Thought saved",
+                line2: "On this device", iconName: "bookmark.fill"))
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             #endif
             message = nil

@@ -39,6 +39,7 @@ final class LiveActivityService: ObservableObject {
     private var cardExpiryTask: Task<Void, Never>?
     private var cardExpiresAt: Date?
     private var messageExpiresAt: Date?
+    private var systemStatus: String?
     private var messageExpiryTask: Task<Void, Never>?
 
     private var presenceAttempt = UUID()
@@ -96,10 +97,12 @@ final class LiveActivityService: ObservableObject {
         clearToolCard(matching: card)
     }
 
+    // A shared iPhone must not inherit another account's Lock Screen opt-in.
+    private static var voiceTextKey: String { "max.island.showVoiceText." + StorageService.shared.accountScope }
     static var showsVoiceText: Bool {
-        get { UserDefaults.standard.bool(forKey: "max.island.showVoiceText") }
+        get { UserDefaults.standard.bool(forKey: voiceTextKey) }
         set {
-            UserDefaults.standard.set(newValue, forKey: "max.island.showVoiceText")
+            UserDefaults.standard.set(newValue, forKey: voiceTextKey)
             if !newValue { shared.clearVoiceText() }
         }
     }
@@ -110,7 +113,8 @@ final class LiveActivityService: ObservableObject {
         if let card = state.toolCard, card.kind == .recap || card.awaitingConfirmation == true {
             state.toolCard = nil
         }
-        if state != currentState { push(state) }
+        // The card may also need redacting even when the snippet was empty.
+        if state != currentState || state.toolCard != nil { push(state) }
     }
 
     // MARK: - Persistent system-managed session
@@ -175,12 +179,14 @@ final class LiveActivityService: ObservableObject {
     /// Replace an unrelated standby card and await delivery before the intent can suspend.
     func showIslandTurn(_ phase: MaxActivityAttributes.ContentState.Phase, _ text: String = "",
                         level: UInt8? = nil, clearCard: Bool = false, isStatus: Bool = false,
-                        thought: MaxActivityAttributes.ContentState.ThoughtCaptureState? = nil, replyID: UUID? = nil) async {
+                        thought: MaxActivityAttributes.ContentState.ThoughtCaptureState? = nil, replyID: UUID? = nil,
+                        waitForDelivery: Bool = true) async {
         let ended = phase == .ended || phase == .interrupted
         let removeCard = clearCard || (ended && currentState.toolCard?.awaitingConfirmation == true)
         if removeCard { cardExpiryTask?.cancel() }
         if let cameraSession { clearCamera(session: cameraSession) }
         let snippet = Self.showsVoiceText || isStatus ? String(text.unicodeScalars.prefix(160)) : ""
+        systemStatus = isStatus ? snippet : nil
         var state = MaxActivityAttributes.ContentState(phase: phase, snippet: snippet,
                                                        toolCard: removeCard ? nil : currentState.toolCard,
                                                        emailAlert: currentState.emailAlert)
@@ -200,7 +206,7 @@ final class LiveActivityService: ObservableObject {
                 self.update(phase: .idle)
             }
         }
-        await updateTask?.value
+        if waitForDelivery || ended { await updateTask?.value }
     }
 
     // MARK: - Conversation start
@@ -223,6 +229,7 @@ final class LiveActivityService: ObservableObject {
     func update(phase: MaxActivityAttributes.ContentState.Phase, snippet: String = "") {
         messageExpiryTask?.cancel()
         messageExpiresAt = nil
+        systemStatus = nil
         let clipped = String(snippet.unicodeScalars.prefix(160))
         var state = currentState
         state.phase = phase
@@ -310,6 +317,15 @@ final class LiveActivityService: ObservableObject {
 
     private func removeCameraThumbnail() {
         if let url = currentState.camera?.thumbnailURL { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// Foreground status updates must never interrupt an ongoing conversation,
+    /// replace an approval, or start a session just to present a receipt.
+    func showReceipt(_ card: ToolCard) {
+        guard currentState.phase == .idle, currentState.camera == nil, currentState.thought == nil,
+              currentState.toolCard == nil || currentState.toolCard?.kind == .completion ||
+              currentState.toolCard?.kind == .device else { return }
+        showToolCard(card)
     }
 
     func showToolCard(_ card: ToolCard) {
@@ -436,6 +452,7 @@ final class LiveActivityService: ObservableObject {
         cardExpiresAt = nil
         messageExpiryTask?.cancel()
         messageExpiresAt = nil
+        systemStatus = nil
         let pendingUpdate = updateTask
         updateTask?.cancel()
         updateTask = nil
@@ -447,6 +464,57 @@ final class LiveActivityService: ObservableObject {
             for activity in activities { await activity.end(nil, dismissalPolicy: .immediate) }
         }
     }
+
+    static func publication(_ state: MaxActivityAttributes.ContentState,
+                            voiceText: Bool, systemStatus: String? = nil) -> MaxActivityAttributes.ContentState {
+        var display = state.displayState()
+        if !voiceText && display.snippet != systemStatus { display.snippet = "" }
+        // Keep the count available for standby without masking active replies.
+        if display.phase != .idle { display.emailAlert = nil }
+        if !voiceText, var card = display.toolCard {
+            card.recap?.openTitle = nil
+            card.recap?.doneTitle = nil
+            if card.awaitingConfirmation == true {
+                card.line1 = card.kind == .recap ? "Save promise?" : "Review this change"
+                card.line2 = "Say Confirm or Cancel"
+            } else {
+                switch card.kind {
+                case .reminder where card.reminderStage != nil:
+                    card.line1 = card.reminderStage == .setting ? "Saving in Max" : "Saved in Max"
+                    card.line2 = ""
+                case .reminder:
+                    card.line2 = ""
+                case .call where card.callRequestID != nil:
+                    card.line1 = "Phone call"
+                case .calendar:
+                    card.line1 = "Calendar checked"
+                    card.line2 = ""
+                case .weather:
+                    card.line1 = "Weather"
+                    card.line2 = "Forecast ready"
+                default: break
+                }
+            }
+            display.toolCard = card
+        }
+        return display
+    }
+
+    static func staleDate(for display: MaxActivityAttributes.ContentState, cardExpiresAt: Date?,
+                          messageExpiresAt: Date?, now: Date = .now) -> Date {
+        var expiry = now.addingTimeInterval(display.activeVoice ? 150 : 8 * 3600)
+        if let thought = display.thought, thought.startedAt == nil {
+            expiry = min(expiry, now.addingTimeInterval(30))
+        }
+        if let deadline = cardExpiresAt { expiry = min(expiry, deadline) }
+        if display.toolCard == nil, let deadline = messageExpiresAt { expiry = min(expiry, deadline) }
+        if let mac = display.macLastActive, MaxActivityAttributes.ContentState.recentMac(mac, at: now),
+           (display.isStandby && !display.showsNudge) || display.toolCard?.kind == .mac {
+            expiry = min(expiry, mac.addingTimeInterval(MaxActivityAttributes.ContentState.macLifetime))
+        }
+        return expiry
+    }
+
 
     // MARK: - Private
 
@@ -462,43 +530,8 @@ final class LiveActivityService: ObservableObject {
         next.macLastActive = lastMac
         next.pendingEmails = emailPromises
         currentState = next
-        var display = next.displayState()
-        // Keep the count available for standby without masking active replies.
-        if display.phase != .idle { display.emailAlert = nil }
-        if !Self.showsVoiceText, var card = display.toolCard {
-            if card.awaitingConfirmation == true {
-                card.line1 = card.kind == .recap ? "Save promise?" : "Review this change"
-                card.line2 = "Say Confirm or Cancel"
-            } else {
-                switch card.kind {
-                case .reminder where card.reminderStage != nil:
-                    card.line1 = card.reminderStage == .setting ? "Saving in Max" : "Saved in Max"
-                    card.line2 = ""
-                case .call where card.callRequestID != nil:
-                    card.line1 = "Phone call"
-                case .calendar:
-                    if card.iconName == "calendar.badge.plus" { card.line1 = "Event added" }
-                    else if card.iconName == "calendar" { card.line1 = "Calendar checked" }
-                    card.line2 = ""
-                case .weather:
-                    card.line1 = "Weather"
-                    card.line2 = "Forecast ready"
-                default: break
-                }
-            }
-            display.toolCard = card
-        }
-        var expiry = Date().addingTimeInterval(8 * 3600)
-        if display.activeVoice {
-            expiry = Date().addingTimeInterval(150)
-        }
-        if let deadline = cardExpiresAt { expiry = min(expiry, deadline) }
-        if display.toolCard == nil, let deadline = messageExpiresAt { expiry = min(expiry, deadline) }
-        if let mac = lastMac, MaxActivityAttributes.ContentState.recentMac(mac, at: .now),
-           display.isStandby || display.toolCard?.kind == .mac {
-            expiry = min(expiry, mac.addingTimeInterval(MaxActivityAttributes.ContentState.macLifetime))
-        }
-        let stale = expiry
+        let display = Self.publication(next, voiceText: Self.showsVoiceText, systemStatus: systemStatus)
+        let stale = Self.staleDate(for: display, cardExpiresAt: cardExpiresAt, messageExpiresAt: messageExpiresAt)
         let version = generation
         let previous = updateTask
         previous?.cancel()

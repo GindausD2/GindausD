@@ -12,7 +12,7 @@ enum NavigationSnapshot {
         let pin = MKMapRect(x: point.x, y: point.y, width: 1, height: 1)
         let bounds = route.map { pin.union($0) } ?? pin
         // Leave room for the leading fade, arrow, pin, and bottom system marks.
-        let visible = CGRect(x: 31, y: 12, width: 73, height: 39)
+        let visible = CGRect(x: 31, y: 12, width: 73, height: 29)
         let minimumWidth = MKMapPointsPerMeterAtLatitude(destination.latitude) * (route == nil ? 850 : 180)
         let scale = max(minimumWidth / size.width, bounds.width / visible.width, bounds.height / visible.height)
         return MKMapRect(x: bounds.midX - visible.midX * scale, y: bounds.midY - visible.midY * scale,
@@ -34,12 +34,15 @@ enum NavigationSnapshot {
         let line = route.flatMap { $0.pointCount > 1 && $0.boundingMapRect.width < MKMapRect.world.width / 2 ? $0 : nil }
         options.mapRect = viewport(destination: destination, route: line?.boundingMapRect)
         let snapshotter = MKMapSnapshotter(options: options)
-        guard let snapshot = try? await snapshotter.start(), !Task.isCancelled else { return nil }
+        let result: MKMapSnapshotter.Snapshot? = await NavigationRequest.run(seconds: 6, start: { done in
+            snapshotter.start { snapshot, _ in done(snapshot) }
+        }, cancel: snapshotter.cancel)
+        guard let snapshot = result, !Task.isCancelled else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         format.opaque = true
         let pin = snapshot.point(for: destination)
-        let glacier = UIColor(red: 0.57, green: 0.81, blue: 0.93, alpha: 1)
+        let glacier = UIColor(red: 188.0 / 255, green: 239.0 / 255, blue: 1, alpha: 1)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
             snapshot.image.draw(in: CGRect(origin: .zero, size: size))
             if let line {
@@ -104,7 +107,7 @@ enum NavigationSnapshot {
         arrow.stroke()
     }
 
-    /// Only the opaque UUID crosses ActivityKit. The owning card removes its
+    /// Only the image UUID crosses ActivityKit. The owning card removes its
     /// protected file on replacement, cancellation, expiration and sign-out.
     static func store(_ jpeg: Data) -> UUID? {
         guard let directory = ToolCard.navigationDirectory, !jpeg.isEmpty else { return nil }

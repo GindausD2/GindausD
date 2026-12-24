@@ -317,7 +317,10 @@ struct BrainView: View {
             if let a = Int(price), let b = Int(offer) {
                 prices = .init(currency: currency, currentMonthlyMinor: a, alternativeMonthlyMinor: b, sameTerms: sameTerms)
             }
-            output = try BrainHost.run(item, scope: scope, prices: prices).text
+            let report = try BrainHost.run(item, scope: scope, prices: prices)
+            output = report.text
+            LiveActivityService.shared.showReceipt(.init(kind: .agent, line1: "Max Brain",
+                line2: "\(report.sections.count) sections ready", iconName: "checklist"))
             price = ""; offer = ""; sameTerms = false
             notice = nil
             load()

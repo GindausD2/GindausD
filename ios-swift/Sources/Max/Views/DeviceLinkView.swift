@@ -34,9 +34,15 @@ final class DeviceLinkService: NSObject, ObservableObject {
                     try await BrainDeviceSync.remove(scope)
                     result = "Snapshot removed."
                 } else { result = try await BrainDeviceSync.sync(scope) }
-                if StorageService.shared.accountScope == scope { syncMessage = result }
+                guard StorageService.shared.accountScope == scope else { return }
+                syncMessage = result
+                LiveActivityService.shared.showReceipt(.init(kind: .device, line1: "iPad sync",
+                    line2: result, iconName: "icloud"))
             } catch {
+                guard StorageService.shared.accountScope == scope, !Task.isCancelled else { return }
                 syncMessage = "Couldn’t sync. Check iCloud and account access. Conflicting versions need review."
+                LiveActivityService.shared.showReceipt(.init(kind: .failure, line1: "iPad sync failed",
+                    line2: "Check Devices in Max", iconName: "exclamationmark.icloud"))
             }
         }
     }

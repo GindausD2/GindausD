@@ -299,6 +299,7 @@ final class IslandVoiceTurn {
             for index in 0..<(screen == nil ? 7 : 1) {
                 if index == 6 && !awaitingConfirmation && !IslandMailSession.shared.collecting { break }
                 try check()
+                let collectingMail = IslandMailSession.shared.collecting
                 try await voice.startRecording(localOnly: false, island: true)
                 try check()
                 if index == 0, UIApplication.shared.applicationState == .active {
@@ -307,12 +308,16 @@ final class IslandVoiceTurn {
                 // Keep the reply visible through follow-up silence. Replace it only
                 // when the next utterance has content and the user opted in.
                 await activity.showIslandTurn(.listening, lastReply, clearCard: index == 0)
-                let spoken = try await listen(voice: voice, activity: activity, previousReply: lastReply, check: check)
+                let spoken = try await listen(voice: voice, activity: activity, previousReply: lastReply,
+                                              privateField: collectingMail || screen != nil, check: check)
                 try check()
                 let question = spoken ?? (screen != nil ? "Explain what is visible in this screenshot and what it means." : nil)
                 guard let question else {
                     if index == 0 { throw Notice("I didn’t catch that. Tap the Max logo to try again.") }
                     break
+                }
+                if collectingMail && !IslandMailSession.shared.canReceiveField(scope: scope) {
+                    throw Notice("This email draft expired. Please start a new draft.")
                 }
                 if Self.endsConversation(question) {
                     recentConversation = nil
@@ -373,8 +378,9 @@ final class IslandVoiceTurn {
                 try check()
                 if !settings.voiceEnabled {
                     if awaitingConfirmation && !LiveActivityService.showsVoiceText {
-                        lastReply = "Nothing changed. Turn on spoken replies or voice text to review a request."
-                        break
+                        await activity.showIslandTurn(.ended, "Turn on spoken replies or voice text to review. Nothing changed.",
+                                                      clearCard: true, isStatus: true)
+                        return
                     }
                     if awaitingConfirmation || mail?.0?.draft?.complete == false { continue }
                     break
@@ -390,7 +396,7 @@ final class IslandVoiceTurn {
                        lastUpdate.map({ $0.duration(to: clock.now) >= .milliseconds(1400) }) ?? true {
                         lastUpdate = clock.now
                         let level = voice.measuredOutputLevel == nil ? nil : Self.meter(peak)
-                        await activity.showIslandTurn(.speaking, reply, level: level)
+                        await activity.showIslandTurn(.speaking, reply, level: level, waitForDelivery: false)
                         peak = 0
                     }
                     try await Task.sleep(for: .milliseconds(120))
@@ -398,15 +404,18 @@ final class IslandVoiceTurn {
                 try check()
                 if lastUpdate == nil || voice.playbackNotice != nil {
                     if !awaitingConfirmation { break }
-                    if !LiveActivityService.showsVoiceText {
-                        lastReply = "Nothing changed. Open Max to review the request."
-                        break
-                    }
+                    if !LiveActivityService.showsVoiceText { break }
                 }
                 if brain != nil || mail?.0?.draft?.complete == true { break }
                 if settings.continuousConversation == false && !awaitingConfirmation && mail?.0?.draft?.complete != false { break }
             }
             try check()
+            if awaitingConfirmation || IslandMailSession.shared.collecting {
+                // Do not leave a prompt asking for a spoken confirmation after the mic closes.
+                let status = awaitingConfirmation ? "Nothing changed. Ask Max again to review." : "Draft incomplete. Nothing sent."
+                await activity.showIslandTurn(.ended, status, clearCard: true, isStatus: true)
+                return
+            }
             let muted = !StorageService.shared.loadSettings().voiceEnabled
             let failed = !muted && voice.playbackNotice != nil
             let readBack = !lastReply.isEmpty && (muted || failed || lastReply.unicodeScalars.count > 160)
@@ -550,7 +559,7 @@ final class IslandVoiceTurn {
     }
 
     private func listen(voice: VoiceService, activity: LiveActivityService, previousReply: String,
-                        check: () throws -> Void) async throws -> String? {
+                        privateField: Bool, check: () throws -> Void) async throws -> String? {
         var endpoint = IslandQuestionEndpoint()
         let clock = ContinuousClock()
         let start = clock.now
@@ -567,9 +576,9 @@ final class IslandVoiceTurn {
             if lastUpdate.duration(to: clock.now) >= .milliseconds(firstWords ? 300 : 1200) {
                 lastUpdate = clock.now
                 didPublishWords = didPublishWords || !preview.isEmpty
-                let privateInput = IslandMailSession.shared.hidesInput(preview) || Self.inlineThought(preview) != nil
+                let privateInput = privateField || IslandMailSession.shared.hidesInput(preview) || Self.inlineThought(preview) != nil
                 let visible = preview.isEmpty ? previousReply : (privateInput ? "" : preview)
-                await activity.showIslandTurn(.listening, visible, level: Self.meter(peak))
+                await activity.showIslandTurn(.listening, visible, level: Self.meter(peak), waitForDelivery: false)
                 peak = 0
             }
             if endpoint.finished(text: preview, elapsed: elapsed, initialSilence: previousReply.isEmpty ? .seconds(9) : .seconds(6),

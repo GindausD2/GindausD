@@ -54,6 +54,61 @@ final class IslandSnapshotTests: XCTestCase {
         try capture("Follow-Up", nudge)
     }
 
+    func testToolsAndConfirmationStates() throws {
+        // Never invoke an intent, fetch a live route or read an account in a snapshot.
+        let examples: [(Card.Kind, String, String, String)] = [
+            (.calendar, "Design review", "Tomorrow · 11:00 AM", "calendar"),
+            (.call, "Call Justin", "Review before dialing", "phone.fill"),
+            (.alarm, "Wake up", "7:15 AM", "alarm.fill"),
+            (.uber, "Ride to the airport", "Review pickup", "car.fill"),
+            (.flight, "Lagos to London", "Review flight options", "airplane"),
+            (.weather, "Sunny", "25°C", "sun.max.fill"),
+            (.news, "Morning headlines", "3 stories", "newspaper.fill"),
+            (.briefing, "Your morning", "2 meetings · 3 tasks", "sunrise.fill"),
+            (.meeting, "Weekly review", "In 10 minutes", "person.2.fill"),
+            (.agent, "Preparing a report", "Reviewing open tasks", "doc.text"),
+            (.device, "Link a device", "Confirm in Max", "link"),
+            (.webSearch, "Results ready", "Review sources", "magnifyingglass"),
+            (.completion, "Shopping list", "3 tasks completed", "checkmark.circle.fill"),
+            (.failure, "Couldn’t finish", "Open Max to try again", "exclamationmark.circle"),
+            (.offline, "Connection lost", "Try again when online", "wifi.slash"),
+            (.memory, "Preference saved", "Review in Max Brain", "bookmark.fill"),
+            (.thought, "Thought saved", "Review in Max", "bookmark.fill"),
+            (.brain, "Weekly report", "Review the steps", "brain"),
+            (.mac, "MacBook", "", "link")
+        ]
+        for (kind, title, detail, symbol) in examples {
+            var card = Card(kind: kind, line1: title, line2: detail, iconName: symbol)
+            if kind == .call { card.callRequestID = UUID() }
+            if kind == .brain { card.brainID = UUID() }
+            if kind == .weather { card.attributionURL = URL(string: "https://weatherkit.apple.com/legal-attribution.html") }
+            try capture("Tool-" + kind.rawValue, State(phase: .idle, snippet: "", toolCard: card))
+        }
+        var prompt = Card(kind: .reminder, line1: "Buy groceries", line2: "In 30 minutes", iconName: "bell")
+        prompt.awaitingConfirmation = true
+        var question = State(phase: .listening, snippet: "", toolCard: prompt)
+        question.isVoiceSession = true
+        try capture("Groceries-Confirm", question)
+        prompt.awaitingConfirmation = nil
+        prompt.reminderStage = .setting
+        try capture("Groceries-Setting", State(phase: .idle, snippet: "", toolCard: prompt))
+        var timer = Card(kind: .alarm, line1: "Tea", line2: "", iconName: "timer")
+        timer.countdownUntil = Date().addingTimeInterval(300)
+        try capture("Timer", State(phase: .idle, snippet: "", toolCard: timer))
+        var thought = State(phase: .idle, snippet: "")
+        let thoughtID = UUID()
+        thought.thought = .init(id: thoughtID, startedAt: .now)
+        try capture("Thought-Recording", thought)
+        thought.thought = .init(id: thoughtID, startedAt: nil)
+        try capture("Thought-Review", thought)
+        var reply = State(phase: .ended, snippet: "")
+        reply.replyID = UUID()
+        try capture("Reply-Private", reply)
+        let inbox = State(phase: .idle, snippet: "", emailAlert: .init(count: 2, latestFrom: "", latestSubject: ""))
+        try capture("Inbox", inbox)
+        try capture("Camera", State(phase: .idle, snippet: "", camera: .init(stage: .captured)))
+    }
+
     func testDirectionsWithAndWithoutMap() throws {
         var card = Card(kind: .directions, line1: "Apple Park", line2: "Cupertino",
                         iconName: "arrow.triangle.turn.up.right.diamond")
@@ -162,8 +217,10 @@ final class IslandSnapshotTests: XCTestCase {
         for (part, image) in [("Leading", leading), ("Trailing", trailing), ("Minimal", minimal),
                               ("Expanded", expanded), ("Lock", lock)] {
             if limited && part != "Expanded" && part != "Lock" {
-                XCTAssertLessThanOrEqual(max(image.size.width, image.size.height), 28.5, prefix + part)
+                // Bounding rectangle must fit inside the HIG's 28-point circle.
+                XCTAssertLessThanOrEqual(hypot(image.size.width, image.size.height), 28.5, prefix + part)
             }
+            XCTAssertTrue(try hasVisiblePixels(image), "Blank widget region: " + prefix + part)
             _ = try save(image, as: prefix + part)
         }
         return VStack(alignment: .leading, spacing: 10) {
@@ -197,6 +254,18 @@ final class IslandSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(image.size.width, 0)
         XCTAssertGreaterThan(image.size.height, 0)
         return image
+    }
+
+    private func hasVisiblePixels(_ image: UIImage) throws -> Bool {
+        let source = try XCTUnwrap(image.cgImage)
+        var sample = [UInt8](repeating: 0, count: 64 * 64)
+        try sample.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 64, height: 64,
+                bitsPerComponent: 8, bytesPerRow: 64, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(source, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        return sample.contains { $0 > 16 }
     }
 
     private func save(_ image: UIImage, as name: String) throws -> Data {
