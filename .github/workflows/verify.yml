@@ -256,8 +256,9 @@ jobs:
           TEST_RUNNER_MAX_EXPORT_UPDATED_UI: '1'
         run: |
           set -o pipefail
+          phone=$(bash scripts/boot-regression-iphone.sh)
           xcodebuild -project Max.xcodeproj -scheme Max -configuration Debug \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -destination "platform=iOS Simulator,id=$phone" -destination-timeout 120 \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
             -derivedDataPath build -resultBundlePath V1Tests.xcresult \
