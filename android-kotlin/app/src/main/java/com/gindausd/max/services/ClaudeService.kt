@@ -48,7 +48,8 @@ internal object MaxChatProtocol {
         messages: List<Message>,
         image: ByteArray?,
         token: String?,
-        consent: Boolean
+        consent: Boolean,
+        playHeader: String? = null
     ): Request {
         if (!consent) throw ChatFailure("Review cloud AI privacy in Max settings first.")
         if (token.isNullOrBlank() || token.any { it.code !in 33..126 }) {
@@ -99,6 +100,12 @@ internal object MaxChatProtocol {
         return Request.Builder()
             .url(url.newBuilder().addPathSegments("v1/messages").build())
             .header("Authorization", "Bearer " + token)
+            .apply {
+                if (playHeader != null) {
+                    require(playHeader.startsWith("play:") && PlayProof.validToken(playHeader.substring(5)))
+                    header("X-Max-Transaction", playHeader)
+                }
+            }
             .header("X-Max-OpenAI-Consent", "1")
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-store")
@@ -176,11 +183,12 @@ class ClaudeService private constructor() {
         imageData: ByteArray?,
         accessToken: String?,
         consent: Boolean,
+        playHeader: String? = null,
         onChunk: (ClaudeChunk) -> Unit
     ): Unit = withContext(Dispatchers.Main.immediate) {
         try {
             val request = withContext(Dispatchers.Default) {
-                MaxChatProtocol.request(Config.MAX_API_BASE_URL, messages, imageData, accessToken, consent)
+                MaxChatProtocol.request(Config.MAX_API_BASE_URL, messages, imageData, accessToken, consent, playHeader)
             }
             val call = client.newCall(request)
             coroutineScope {

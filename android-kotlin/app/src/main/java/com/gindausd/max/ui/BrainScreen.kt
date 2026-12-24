@@ -37,7 +37,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +49,7 @@ import com.gindausd.max.Reminder
 import com.gindausd.max.UserMemory
 import com.gindausd.max.brain.*
 import com.gindausd.max.data.BrainData
+import com.gindausd.max.services.BrainCue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -64,7 +67,8 @@ private enum class Shelf(val label: String) {
 // Keep drafts, prices and report text in memory only, never in the activity's saved state.
 private sealed class Page(val title: String, val shelf: Shelf = Shelf.SKILLS) {
     data class Browse(val tab: Shelf) : Page("Max Brain", tab)
-    data class Edit(val plan: SkillPlan, val old: BrainSkill? = null) :
+    object UseCode : Page("Use a skill code")
+    data class Edit(val plan: SkillPlan, val old: BrainSkill? = null, val imported: Boolean = false) :
         Page(if (old == null) "Teach a skill" else "Correct skill")
     data class Review(val id: String) : Page("Saved skill")
     data class Schedule(val skill: BrainSkill) : Page("Schedule weekly")
@@ -112,6 +116,7 @@ fun BrainScreen(
     initialRequest: String?,
     onChange: suspend ((BrainData) -> BrainData) -> Unit,
     onExport: () -> Unit,
+    onVoicePage: (BrainCue?) -> Unit = {},
     onBack: () -> Unit
 ) = key(state.book.owner, initialRequest) {
     // Do not resubmit a typed or dictated request on Activity recreation.
@@ -168,6 +173,19 @@ fun BrainScreen(
     val save: Save = { message, update -> commit(message, update = update) }
     val schedule: Save = { message, update -> commit(message, notifications = true, update = update) }
     BackHandler { back() }
+    LaunchedEffect(page) {
+        onVoicePage(when (val current = page) {
+            is Page.Edit -> BrainCue.TEACH
+            is Page.Recap -> BrainCue.RECAP
+            is Page.Task -> BrainCue.REMINDER
+            is Page.Fact -> BrainCue.FACT
+            is Page.Recall -> if (state.facts.any { it.key.equals(current.name, true) })
+                BrainCue.RECALL else BrainCue.MISSING
+            is Page.Output -> BrainCue.REPORT
+            is Page.Run -> BrainCue.WAITING
+            else -> null
+        })
+    }
     // Only approved category counts are learned. No raw query is saved.
     var observed by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(page) {
@@ -213,6 +231,7 @@ fun BrainScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             when (current) {
+                                Page.UseCode -> UseSkillCode(::go)
                                 is Page.Edit -> EditPlan(current, state.book, save)
                                 is Page.Review -> ReviewSkill(state.book, current.id, ::go, save)
                                 is Page.Schedule -> Weekly(current.skill, schedule)
@@ -282,6 +301,11 @@ private fun Library(data: BrainData, tab: Shelf, go: (Page) -> Unit, save: Save)
                         Shelf.FACTS -> Page.Fact("", "", null)
                         Shelf.NOTES -> Page.Memo(null)
                     })
+                }
+                if (tab == Shelf.SKILLS) {
+                    OutlinedButton(onClick = { go(Page.UseCode) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Use a skill code")
+                    }
                 }
                 if (tab == Shelf.TASKS && tasks.isNotEmpty()) {
                     TextButton(onClick = { go(Page.Recap(null)) }) { Text("View recap") }
@@ -354,9 +378,40 @@ private fun Library(data: BrainData, tab: Shelf, go: (Page) -> Unit, save: Save)
 }
 
 @Composable
+private fun UseSkillCode(go: (Page) -> Unit) {
+    var code by remember { mutableStateOf("") }
+    var invalid by remember { mutableStateOf(false) }
+    Title("Copy steps from another device")
+    Hint("Open a saved skill on the other device and choose Show skill code. Enter the uppercase code here.")
+    OutlinedTextField(
+        value = code,
+        onValueChange = {
+            invalid = it.length > 32
+            code = if (invalid) "" else it
+        },
+        label = { Text("Skill code") }, modifier = Modifier.fillMaxWidth(),
+        singleLine = true, isError = invalid, shape = RoundedCornerShape(16.dp),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Ascii, capitalization = KeyboardCapitalization.Characters
+        )
+    )
+    if (invalid) Text("Check the skill code and try again.",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+    Hint("Only the format and ordered section types transfer. You’ll name and approve a separate copy here. Changes and deletions won’t sync.")
+    MainButton("Review steps", code.isNotBlank()) {
+        try {
+            go(Page.Edit(SkillTemplate.decode(code), imported = true))
+        } catch (_: IllegalArgumentException) {
+            invalid = true
+        }
+    }
+}
+
+@Composable
 private fun EditPlan(page: Page.Edit, book: BrainBook, save: Save) {
     var plan by remember { mutableStateOf(page.plan) }
     val old = page.old
+    if (page.imported) Hint("Name your copy and review the steps. Saving won’t run or schedule the skill.")
     Field("Skill name", plan.name, 60) { plan = plan.copy(name = it) }
     Hint("Use letters, spaces, apostrophes or hyphens. Leave out secrets and temporary details.")
     Title("Choose a format")
@@ -400,6 +455,7 @@ private fun ReviewSkill(book: BrainBook, id: String, go: (Page) -> Unit, save: S
         return
     }
     val plan = skill.plan
+    var showCode by remember(skill.id, skill.version) { mutableStateOf(false) }
     Title(plan.name)
     Hint("${plan.format.label} · Version ${skill.version} · ${skill.confidence}")
     skill.expires?.let { Hint("Expires " + whenText(it)) }
@@ -407,6 +463,17 @@ private fun ReviewSkill(book: BrainBook, id: String, go: (Page) -> Unit, save: S
         plan.steps.forEachIndexed { index, step -> Text("${index + 1}   ${step.label}") }
         MainButton("Prepare now") { go(Page.Run(skill, direct = true)) }
         TextButton(onClick = { go(Page.Edit(plan, skill)) }) { Text("Edit steps") }
+        OutlinedButton(onClick = { showCode = !showCode }) {
+            Text(if (showCode) "Hide skill code" else "Show skill code")
+        }
+        if (showCode) {
+            SelectionContainer {
+                Text(SkillTemplate.encode(plan), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleLarge)
+            }
+            Hint("On another device, open Skills and choose Use a skill code. The code reveals only the format and ordered section types. Your skill name, entries, permissions, history and schedule stay here.")
+            Hint("Each copy needs approval. Changes and deletions won’t sync.")
+        }
     }
     val nextRun = skill.nextRun
     if (nextRun != null) {

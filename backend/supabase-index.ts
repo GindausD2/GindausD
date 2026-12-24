@@ -10,6 +10,10 @@ try { publicKeys = JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS') ?? '{}')
 
 const env = {
   OPENAI_API_KEY: Deno.env.get('OPENAI_API_KEY') ?? '',
+  MAX_PLAY_PRODUCT_IDS: Deno.env.get('MAX_PLAY_PRODUCT_IDS') ?? '',
+  MAX_PLAY_SERVICE_EMAIL: Deno.env.get('MAX_PLAY_SERVICE_EMAIL') ?? '',
+  MAX_PLAY_PRIVATE_KEY: Deno.env.get('MAX_PLAY_PRIVATE_KEY') ?? '',
+  MAX_PLAY_ALLOW_TEST_PURCHASES: Deno.env.get('MAX_PLAY_ALLOW_TEST_PURCHASES') ?? 'false',
   OPENAI_TRANSCRIBE_MODEL: Deno.env.get('OPENAI_TRANSCRIBE_MODEL') ?? 'gpt-transcribe',
   OPENAI_VOICE_MODEL: Deno.env.get('OPENAI_VOICE_MODEL') ?? 'gpt-realtime-2.1-mini',
   APPLE_STORE_ENVIRONMENT: Deno.env.get('APPLE_STORE_ENVIRONMENT') ?? 'Production',

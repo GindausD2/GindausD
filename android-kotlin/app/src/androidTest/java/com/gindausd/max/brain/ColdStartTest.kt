@@ -29,6 +29,22 @@ class ColdStartTest {
         await(hasText(text)).performScrollTo().performClick()
         await(hasText("Saved. Ask Max to prepare this skill by name."))
     }
+    private fun openSkillsItem(label: String) {
+        send("Show my skills")
+        await(hasText("Teach Max once"))
+        await(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+        await(hasText(label) and hasClickAction()).performClick()
+    }
+    private fun verifyCopy(skills: List<BrainSkill>, originalId: String?) {
+        check(skills.size == 2)
+        val original = skills.single { it.id == originalId }
+        check(original.version == 2 && original.plan.steps == listOf(BrainStep.COMPLETED, BrainStep.PRIORITIES))
+        check(original.receipts.map { it.version } == listOf(1, 2))
+        val copy = skills.single { it.id != originalId }
+        check(copy.plan == SkillPlan("Travel brief",
+            listOf(BrainStep.NOTES, BrainStep.FACTS, BrainStep.OPEN), BrainFormat.CHECKLIST))
+        check(copy.version == 1 && copy.history.isEmpty() && copy.receipts.isEmpty() && copy.schedule == null)
+    }
     @Test fun stage() {
         val stage = InstrumentationRegistry.getArguments().getString("maxStage")
         val app = InstrumentationRegistry.getInstrumentation().targetContext
@@ -70,6 +86,36 @@ class ColdStartTest {
         } else if (stage == "taskRecall") {
             send("What haven't I finished?")
             await(hasText("buy groceries", substring = true))
+            check(runBlocking { store.loadMessages() }.isEmpty())
+        } else if (stage == "importCode") {
+            val original = runBlocking { store.brain() }.book.skills.single()
+            check(stamp.edit().putString("originalSkill", original.id).commit())
+            openSkillsItem("Use a skill code")
+            await(hasText("Review steps"))
+            await(hasSetTextAction()).performTextReplacement("MAX1-C-NNO")
+            await(hasText("Review steps")).performScrollTo().performClick()
+            await(hasText("Check the skill code and try again."))
+            await(hasSetTextAction()).performTextReplacement("MAX1-C-NFO")
+            await(hasText("Review steps")).performScrollTo().performClick()
+            await(hasText("Notes → Saved facts → Open tasks"))
+            await(hasText("Approve and save skill")).assertIsNotEnabled()
+            await(hasSetTextAction()).performTextReplacement(original.plan.name)
+            await(hasText("Approve and save skill")).assertIsNotEnabled()
+            check(runBlocking { store.brain() }.book.skills == listOf(original))
+            await(hasSetTextAction()).performTextReplacement("Travel brief")
+            approve("Approve and save skill")
+            val skills = runBlocking { store.brain() }.book.skills
+            check(original in skills)
+            verifyCopy(skills, original.id)
+        } else if (stage == "verifyCode") {
+            val skills = runBlocking { store.brain() }.book.skills
+            verifyCopy(skills, stamp.getString("originalSkill", null))
+            openSkillsItem("Travel brief")
+            val reveal = await(hasText("Show skill code"))
+            ui.onAllNodesWithText("MAX1-C-NFO").assertCountEquals(0)
+            reveal.performScrollTo().performClick()
+            await(hasText("MAX1-C-NFO")).performScrollTo().assertIsDisplayed()
+            check(runBlocking { store.brain() }.book.skills == skills)
             check(runBlocking { store.loadMessages() }.isEmpty())
         } else if (stage == "recall") {
             check(runBlocking { store.brain() }.book.skills.single().version == 1)

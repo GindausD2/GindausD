@@ -20,6 +20,9 @@ struct BrainView: View {
     @State private var currency = "NGN"
     @State private var showPeer = false
     @State private var showingCode = false
+    @State private var templateText = ""
+    @State private var templateError = false
+    @State private var templateShown: UUID?
     @State private var export: String?
     @State private var graphInfo = ""
 
@@ -34,7 +37,10 @@ struct BrainView: View {
                     if let notice { Section { Text(notice).foregroundStyle(.secondary) } }
                     if let output { Section("Current result") { Text(output).textSelection(.enabled).privacySensitive() } }
                     if !enabled { Text("Memory is paused. You can still review, export or delete skills.") }
-                    if enabled { editor }
+                    if enabled {
+                        portableTemplate
+                        editor
+                    }
                     Section("Learned skills") {
                         if book.skills.isEmpty { Text("No skills yet. Try a weekly report with open and completed tasks.") }
                         ForEach(book.skills) { item in skillRow(item) }
@@ -59,7 +65,10 @@ struct BrainView: View {
             .task { load(initial: true) }
             .onChange(of: auth.currentUser?.id) { _, value in if value != scope { dismiss() } }
             .onChange(of: scene) { _, phase in
-                if phase != .active { output = nil; export = nil; showingCode = false }
+                if phase != .active {
+                    output = nil; export = nil; showingCode = false
+                    templateShown = nil; templateText = ""; templateError = false
+                }
                 else { load() }
             }
              .sheet(isPresented: $showPeer) {
@@ -94,6 +103,38 @@ struct BrainView: View {
 
     private func presented(_ value: Binding<BrainSkill?>) -> Binding<Bool> {
         Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+
+    private var portableTemplate: some View {
+        Section {
+            DisclosureGroup("Use a skill code") {
+                Text("Copy a format and ordered steps from Max on Android, iPhone or iPad. Changes and deletions stay on each device. No records, names or schedules are copied.")
+                    .font(.footnote)
+                if editing != nil || !draft.name.isEmpty || !draft.steps.isEmpty || draft.project != nil {
+                    Text("Save or clear your current draft before using a code.").font(.footnote)
+                } else {
+                    TextField("Skill code", text: $templateText)
+                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        .privacySensitive()
+                        .onChange(of: templateText) { _, _ in templateError = false }
+                    Button("Review steps") {
+                        guard authorized, enabled, editing == nil, draft.name.isEmpty,
+                              draft.steps.isEmpty, draft.project == nil else { return }
+                        guard let plan = try? SkillTemplate.decode(templateText) else {
+                            templateError = true
+                            return
+                        }
+                        price = ""; offer = ""; sameTerms = false
+                        edit(plan)
+                        templateText = ""
+                        notice = "Name this copy and review each step before saving. Nothing has run."
+                    }.disabled(templateText.isEmpty)
+                    if templateError {
+                        Text("Check the code and use uppercase letters.").font(.footnote)
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var editor: some View {
@@ -160,6 +201,20 @@ struct BrainView: View {
             if enabled {
                 Button("Prepare now") { perform(item) }
                 Button("Edit steps") { edit(item.plan, item) }
+                if item.isActive(Date()), let code = try? SkillTemplate.encode(item.plan) {
+                    Button(templateShown == item.id ? "Hide skill code" : "Show skill code") {
+                        templateShown = templateShown == item.id ? nil : item.id
+                    }
+                    if templateShown == item.id {
+                        Text(code).font(.body.monospaced()).textSelection(.enabled)
+                            .accessibilityLabel(Text(code.map { String($0) }.joined(separator: " ")))
+                            .privacySensitive()
+                        Text("Anyone with the code can see the section types and format. Use it in Max Brain on another phone to review an independent copy. No automatic updates or deletions.")
+                            .font(.footnote)
+                    }
+                } else {
+                    Text("Skill codes require shared steps and no project filter.").font(.footnote)
+                }
             }
             if let schedule = item.schedule {
                 Text("Next due \(schedule.next.formatted())")
@@ -278,7 +333,8 @@ struct BrainView: View {
 
     @discardableResult private func change(_ body: (inout BrainBook) throws -> Void) -> Bool {
         do {
-            guard let book else { return false }
+            guard authorized, let book else { return false }
+            templateShown = nil
             try BrainHost.vault(scope, management: true).edit(at: Date(), expected: book.revision, body)
             load()
             notice = nil; export = nil; output = nil

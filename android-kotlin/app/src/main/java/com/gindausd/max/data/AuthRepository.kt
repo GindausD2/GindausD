@@ -6,6 +6,7 @@ import androidx.work.WorkManager
 import com.gindausd.max.AuthUser
 import com.gindausd.max.Config
 import com.gindausd.max.services.BriefingService
+import com.gindausd.max.services.PlayProof
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +35,20 @@ class AuthRepository private constructor(private val context: android.app.Applic
     private val mutex = Mutex()
     private val user = MutableStateFlow<AuthUser?>(null)
     val currentUser = user.asStateFlow()
+    @Volatile private var playProof: PlayProof? = null
+
+    internal suspend fun installPlayProof(expected: String, value: PlayProof) = mutex.withLock {
+        check(owner() == expected && user.value?.isDemo == false)
+        check(value.headerFor(expected, java.time.Instant.now()) != null)
+        playProof = value
+    }
+
+    internal fun playHeader(expected: String): String? =
+        if (user.value?.id == expected && user.value?.isDemo == false)
+            playProof?.headerFor(expected, java.time.Instant.now()) else null
+
+    internal fun forgetPlayProof() { playProof = null }
+
     @Volatile private var active: Session? = null
     val demoStartDate: Long get() = active?.started ?: 0
     val isDemoExpired: Boolean get() = active?.let { it.profile.isDemo == true &&
@@ -69,6 +84,7 @@ class AuthRepository private constructor(private val context: android.app.Applic
         if (next.profile.isDemo == true) edit.putLong("first_trial", next.started)
         check(edit.commit())
         if (active?.profile?.id != next.profile.id) {
+            playProof = null
             com.gindausd.max.AppEvents.request.value = null
             com.gindausd.max.AppEvents.listen.value = null
         }
@@ -158,6 +174,7 @@ class AuthRepository private constructor(private val context: android.app.Applic
         mutex.withLock {
             val previous = active
             check(vault.edit().remove("active").commit())
+            playProof = null
             active = null
             user.value = null
             previous?.let {

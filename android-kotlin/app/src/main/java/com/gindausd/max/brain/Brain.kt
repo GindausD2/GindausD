@@ -74,6 +74,45 @@ data class SkillPlan(
     }
 }
 
+/**
+ * Portable, offline, read-only format. These tokens are independent of enum
+ * ordinals, localized labels and the persisted profile schema. A template
+ * carries only a format and an ordered list of section types.
+ */
+object SkillTemplate {
+    private const val INVALID = "Check the Max template code and its ordered steps."
+    private val formats = mapOf(
+        'R' to BrainFormat.REPORT, 'C' to BrainFormat.CHECKLIST, 'E' to BrainFormat.EMAIL_DRAFT
+    )
+    private val steps = mapOf(
+        'O' to BrainStep.OPEN, 'C' to BrainStep.COMPLETED, 'P' to BrainStep.PRIORITIES,
+        'N' to BrainStep.NOTES, 'F' to BrainStep.FACTS, 'I' to BrainStep.IDEAS,
+        'Q' to BrainStep.COMPARISON
+    )
+    private val formatTokens = formats.entries.associate { it.value to it.key }
+    private val stepTokens = steps.entries.associate { it.value to it.key }
+
+    fun encode(plan: SkillPlan): String {
+        require(plan.steps.size in 1..7 && plan.steps.distinct().size == plan.steps.size) { INVALID }
+        return buildString {
+            append("MAX1-")
+            append(requireNotNull(formatTokens[plan.format]) { INVALID })
+            append('-')
+            for (step in plan.steps) append(requireNotNull(stepTokens[step]) { INVALID })
+        }
+    }
+
+    fun decode(code: String): SkillPlan {
+        val raw = code.trim(' ', '\r', '\n', '\t')
+        require(raw.length in 8..14 && raw.startsWith("MAX1-") && raw[6] == '-') { INVALID }
+        val format = requireNotNull(formats[raw[5]]) { INVALID }
+        val ordered = raw.drop(7).map { requireNotNull(steps[it]) { INVALID } }
+        require(ordered.distinct().size == ordered.size) { INVALID }
+        // An unnamed proposal cannot pass skill validation or start a run.
+        return SkillPlan(name = "", steps = ordered, format = format)
+    }
+}
+
 @Serializable
 data class SkillVersion(val version: Int, val plan: SkillPlan, val approvedAt: Long)
 
@@ -367,6 +406,8 @@ sealed class BrainCommand {
             if (raw.trim().trimEnd('?', '!', '.').equals("Max Brain", ignoreCase = true)) return ListSkills
             val text = raw.trim().trimEnd('?', '!', '.').replace(space, " ").replaceFirst(preamble, "").trim()
             if (text.isEmpty()) return null
+            // Even a malformed or partial pasted code stays out of cloud chat.
+            if (text.startsWith("MAX1-", ignoreCase = true)) return Clarify
             val q = normalize(text)
             when (q) {
                 "start teaching", "teach a skill", "teach max a skill", "show my skills", "list my skills",

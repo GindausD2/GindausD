@@ -274,3 +274,62 @@ final class BrainTests: XCTestCase {
         XCTAssertTrue(journal.pending.isEmpty)
     }
 }
+
+extension BrainTests {
+    func testAndroidCompatibilityVectors() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let path = root.appendingPathComponent("android-kotlin/app/src/test/resources/skill-templates.tsv")
+        let vectors = try String(contentsOf: path, encoding: .utf8).split(separator: "\n")
+        let formats: [String: SkillPlan.Format] = ["REPORT": .report, "CHECKLIST": .checklist, "EMAIL_DRAFT": .emailDraft]
+        let sections: [String: BrainStep] = [
+            "OPEN": .open, "COMPLETED": .completed, "PRIORITIES": .priorities, "NOTES": .notes,
+            "FACTS": .decisions, "IDEAS": .ideas, "COMPARISON": .comparison
+        ]
+        XCTAssertEqual(vectors.count, 42)
+        for line in vectors {
+            let fields = line.split(separator: "\t").map(String.init)
+            guard fields.count == 3 else { return XCTFail("Invalid vector") }
+            let steps = try fields[2].split(separator: ",").map { try XCTUnwrap(sections[String($0)]) }
+            let plan = SkillPlan(name: "", steps: steps, format: try XCTUnwrap(formats[fields[1]]))
+            XCTAssertEqual(try SkillTemplate.decode(fields[0]), plan)
+            XCTAssertEqual(try SkillTemplate.encode(plan), fields[0])
+        }
+    }
+
+    func testSkillOutlineRequiresNewApprovalAndLocalInputs() throws {
+        let source = try teach()
+        let code = try SkillTemplate.encode(source.plan)
+        XCTAssertEqual(code, "MAX1-R-OC")
+        XCTAssertEqual(BrainCommand.parse("Max, " + code), .clarify)
+        var proposal = try SkillTemplate.decode(" \n" + code + "\t")
+        let receiver = UUID()
+        var fresh = BrainBook(owner: receiver)
+        XCTAssertThrowsError(try fresh.approve(proposal, now: now))
+        XCTAssertTrue(fresh.skills.isEmpty)
+        proposal.name = "Local review"
+        try fresh.approve(proposal, now: now)
+        XCTAssertThrowsError(try fresh.approve(proposal, now: now))
+        let local = try XCTUnwrap(fresh.skills.first)
+        XCTAssertNotEqual(local.id, source.id)
+        XCTAssertNil(local.schedule)
+        XCTAssertTrue(local.history.isEmpty && local.receipts.isEmpty)
+        let text = try fresh.execute(id: local.id, version: 1,
+            context: BrainContext(owner: receiver, open: ["Receiver task"]), now: now).text
+        XCTAssertTrue(text.contains("Receiver task"))
+        XCTAssertFalse(text.contains(source.plan.name))
+    }
+
+    func testSkillOutlineNeverBroadensFiltersOrAcceptsActions() {
+        for plan in [
+            SkillPlan(name: "Filtered", steps: [.notes], project: UUID()),
+            SkillPlan(name: "Cards", steps: [.preferences]),
+            SkillPlan(name: "Meetings", steps: [.open, .meetings]),
+            SkillPlan(name: "Repeat", steps: [.ideas, .ideas])
+        ] { XCTAssertThrowsError(try SkillTemplate.encode(plan)) }
+        for code in ["MAX1-R-OX", "MAX1-R-OO", "MAX1-R-", "MAX1-X-C", "max1-r-o", "MAX1-R-Ｏ",
+                     "MAX2-R-O", "MAX1-R-OP\nSEND", "MAX1-R-OC\u{200b}", "MAX1-C-FIFO", "MAX1-R-OP:send"] {
+            XCTAssertThrowsError(try SkillTemplate.decode(code))
+        }
+    }
+}

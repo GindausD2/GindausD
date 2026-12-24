@@ -23,7 +23,7 @@ export async function authorizeMax({ request, env, fetchImpl, verifyPaid, now, s
     if (current >= created + DEMO_TRIAL_MS) return { error: apiError(402, 'Your three-day demo has ended.', 'demo_expired') };
     return { user, headers, base, subscription: null };
   }
-  const subscription = await verifyPaid(proof ?? request.headers.get('x-max-transaction'), user.id);
+  const subscription = await verifyPaid(proof ?? request.headers.get('x-max-transaction'), user.id, signal);
   if (!subscription?.active) return { error: apiError(402, 'An active Max subscription is required.', 'subscription_required') };
   return { user, headers, base, subscription };
 }

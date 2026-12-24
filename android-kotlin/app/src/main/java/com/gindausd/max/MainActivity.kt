@@ -16,6 +16,7 @@ import com.gindausd.max.data.AuthRepository
 import com.gindausd.max.data.StorageRepository
 import com.gindausd.max.ui.*
 import com.gindausd.max.ui.theme.MaxTheme
+import com.gindausd.max.viewmodels.BrainLaunch
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -60,7 +61,7 @@ class MainActivity : ComponentActivity() {
 private fun SignedInMax(auth: AuthRepository, profile: AuthUser, showIntro: () -> Unit) {
     val nav = rememberNavController()
     val app = LocalContext.current.applicationContext
-    var request by remember { mutableStateOf<String?>(null) }
+    var request by remember { mutableStateOf<BrainLaunch?>(null) }
     val shortcut by AppEvents.request.collectAsStateWithLifecycle()
     LaunchedEffect(profile.id) {
         // Re-arm outstanding work after a reboot or a missed enqueue.
@@ -76,7 +77,7 @@ private fun SignedInMax(auth: AuthRepository, profile: AuthUser, showIntro: () -
         if (!item.current() || auth.currentUser.value?.id != profile.id) return@LaunchedEffect
         nav.popBackStack("home", false)
         if (item.review) {
-            request = if (item.tasks) "Recap my tasks" else null
+            request = if (item.tasks) BrainLaunch("Recap my tasks") else null
             nav.navigate("brain")
         } else AppEvents.listen.value = item
     }
@@ -89,7 +90,10 @@ private fun SignedInMax(auth: AuthRepository, profile: AuthUser, showIntro: () -
             )
         }
         composable("brain") {
-            BrainRoute(profile.id, request) { request = null; nav.popBackStack() }
+            BrainRoute(profile.id, request?.text, spoken = request?.spoken == true) {
+                request = null
+                nav.popBackStack()
+            }
         }
         composable("settings") {
             SettingsScreen(onNavigateBack = { nav.popBackStack() }, onSignOut = {},

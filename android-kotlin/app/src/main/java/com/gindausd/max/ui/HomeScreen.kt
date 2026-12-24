@@ -37,13 +37,14 @@ import com.gindausd.max.*
 import com.gindausd.max.R
 import com.gindausd.max.ui.components.OrbView
 import com.gindausd.max.ui.components.TranscriptBubble
+import com.gindausd.max.viewmodels.BrainLaunch
 import com.gindausd.max.viewmodels.HomeViewModel
 
 @Composable
 fun HomeScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToHistory: () -> Unit,
-    onBrain: (String?) -> Unit,
+    onBrain: (BrainLaunch?) -> Unit,
     viewModel: HomeViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -110,7 +111,7 @@ fun HomeScreen(
                     Text("Max Brain", Modifier.padding(start = 6.dp))
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { onBrain("Recap my tasks") }, enabled = idle) { Text("My tasks") }
+                TextButton(onClick = { onBrain(BrainLaunch("Recap my tasks")) }, enabled = idle) { Text("My tasks") }
             }
             if (messages.isEmpty()) {
                 Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 20.dp),

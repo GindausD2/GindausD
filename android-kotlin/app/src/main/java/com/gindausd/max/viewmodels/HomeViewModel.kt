@@ -17,6 +17,9 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
+// In-memory navigation only. Never pass a transcript through route arguments or saved state.
+class BrainLaunch(val text: String, val spoken: Boolean = false)
+
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val auth = AuthRepository.getInstance(application)
     private val storage = StorageRepository.getInstance(application)
@@ -30,7 +33,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val conversationState = status.asStateFlow()
     private val notice = MutableStateFlow<String?>(null)
     val errorMessage = notice.asStateFlow()
-    private val brainRequest = MutableStateFlow<String?>(null)
+    private val brainRequest = MutableStateFlow<BrainLaunch?>(null)
     val brain = brainRequest.asStateFlow()
     val image = MutableStateFlow<Bitmap?>(null)
     val draft = MutableStateFlow("")
@@ -53,6 +56,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stop() {
         generation++
+        brainRequest.value = null
         loadingPhoto?.cancel()
         turn?.cancel()
         voice.cancelListening()
@@ -92,7 +96,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     status.value = ConversationState.IDLE
                     if (active()) {
                         if (result.isNullOrBlank()) notice.value = "I didn’t catch that. You can try again or type."
-                        else { draft.value = result; submit() }
+                        else { draft.value = result; submit(spoken = true) }
                     }
                 }
             } catch (cancel: CancellationException) { throw cancel }
@@ -137,7 +141,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         throw IllegalArgumentException()
     }
 
-    fun submit() {
+    fun submit() = submit(spoken = false)
+
+    private fun submit(spoken: Boolean) {
         if (!active() || status.value != ConversationState.IDLE) return
         if (loadingPhoto?.isActive == true) {
             notice.value = "Wait for the photo to finish loading."
@@ -157,7 +163,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     // Memory requests and suggestions never enter cloud history or the widget.
                     draft.value = ""
-                    brainRequest.value = text
+                    brainRequest.value = BrainLaunch(text, spoken)
                     return@launch
                 }
                 val prefs = storage.loadSettings()
@@ -181,7 +187,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 transcript.value = prior + prompt + reply
                 draft.value = ""
                 image.value = null
-                ClaudeService.getInstance().streamMessage(listOf(prompt), bytes, token, true) { chunk ->
+                ClaudeService.getInstance().streamMessage(listOf(prompt), bytes, token, true, auth.playHeader(storage.owner)) { chunk ->
                     if (!active() || generation != id) throw CancellationException()
                     when (chunk) {
                         is ClaudeChunk.Text -> {

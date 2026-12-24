@@ -46,6 +46,96 @@ class BrainTest {
         assertThrows(IllegalArgumentException::class.java) { action() }
     }
 
+    @Test fun portableTemplatesMatchAllSharedAppleAndAndroidVectors() {
+        val resource = requireNotNull(javaClass.getResourceAsStream("/skill-templates.tsv")) {
+            "Missing shared skill-templates.tsv test vectors"
+        }
+        var count = 0
+        resource.bufferedReader(Charsets.US_ASCII).useLines { rows ->
+            rows.forEach { row ->
+                val fields = row.split('\t')
+                assertEquals(3, fields.size)
+                val (code, format, steps) = fields
+                val expected = SkillPlan("", steps.split(',').map { BrainStep.valueOf(it) }, BrainFormat.valueOf(format))
+                assertEquals(code, expected, SkillTemplate.decode(code))
+                assertEquals(code, SkillTemplate.encode(expected.copy(name = "Private project")))
+                count++
+            }
+        }
+        assertTrue("At least one shared vector is required", count > 0)
+    }
+
+    @Test fun everyFormatAndOrderedSubsetHasOneCanonicalEncoding() {
+        val letters = "OCPNFIQ"
+        val operations = listOf(BrainStep.OPEN, BrainStep.COMPLETED, BrainStep.PRIORITIES,
+            BrainStep.NOTES, BrainStep.FACTS, BrainStep.IDEAS, BrainStep.COMPARISON)
+        val formats = mapOf('R' to BrainFormat.REPORT, 'C' to BrainFormat.CHECKLIST, 'E' to BrainFormat.EMAIL_DRAFT)
+        var checked = 0
+        fun checkOrder(order: String) {
+            if (order.isNotEmpty()) {
+                val steps = order.map { operations[letters.indexOf(it)] }
+                for ((token, format) in formats) {
+                    val code = "MAX1-$token-$order"
+                    val plan = SkillPlan("Team report", steps, format)
+                    assertEquals(code, SkillTemplate.encode(plan))
+                    assertEquals(plan.copy(name = ""), SkillTemplate.decode(code))
+                    checked++
+                }
+            }
+            for (letter in letters) if (letter !in order) checkOrder(order + letter)
+        }
+        checkOrder("")
+        assertEquals(41_097, checked)
+    }
+
+    @Test fun templateDecoderRejectsExtraDataDuplicatesAndNonAscii() {
+        assertEquals(plan.copy(name = ""), SkillTemplate.decode(" \t\r\nMAX1-R-OC\n\r\t "))
+        for (code in listOf(
+            "", "MAX1-", "MAX1-R-", "MAX1-R-OCPNFIQO", "MAX1-C-OO", "MAX1-R-COC",
+            "MAX2-R-O", "MAX1-X-O", "MAX1-R-Z", "MAX1-RO", "max1-r-oc", "MAX1-r-OC",
+            "MAX1-R-oC", "MAX1-R-OC\nQ", "MAX1-R-O C", "MAX1-R-OC;private",
+            "MAX1-R-OC#id", "MAX1-R-O\u0000", "\u00A0MAX1-R-OC", "MAX1-R-\u039F",
+            "MAX1-R-OC\u200B", "\uFEFFMAX1-R-OC", "MAX1-R-OC\u000C", "MAX1-C-O\nMAX1-C-N"
+        )) blocked { SkillTemplate.decode(code) }
+        blocked { SkillTemplate.encode(plan.copy(steps = emptyList())) }
+        blocked { SkillTemplate.encode(plan.copy(steps = listOf(BrainStep.NOTES, BrainStep.NOTES))) }
+    }
+
+    @Test fun importedTemplateNeedsReviewAndInheritsNoIdentityOrAuthorization() {
+        val first = teach().settings(true, true, 30)
+        val id = first.skills.single().id
+        val approved = first.approve(plan.copy(name = "Private forecast"), id, 1, now)
+            .weekly(id, 2, now + 10_000L, now)
+        val source = approved.execute(id, 2, inputs, now).book.skills.single()
+        val code = SkillTemplate.encode(source.plan)
+        assertEquals("MAX1-R-OC", code)
+        assertEquals(code, SkillTemplate.encode(plan))
+        val imported = SkillTemplate.decode(code)
+        val destination = BrainBook("new-profile")
+        blocked { destination.approve(imported, now = now) }
+        blocked { destination.execute(id, 2, inputs, now) }
+        val reviewed = destination.approve(imported.copy(name = "My project"), now = now)
+        val local = reviewed.skills.single()
+        assertNotEquals(source.id, local.id)
+        assertEquals(1, local.version)
+        assertTrue(local.history.isEmpty() && local.receipts.isEmpty())
+        assertNull(local.nextRun)
+        assertNull(local.expires)
+        assertFalse(reviewed.learning || reviewed.proactive)
+        val localContext = BrainContext("new-profile", open = listOf("Local task"))
+        blocked { reviewed.execute(local.id, 1, localContext.copy(permitted = emptySet()), now) }
+        val text = reviewed.execute(local.id, 1, localContext, now).text
+        assertTrue(text.contains("Local task"))
+        assertFalse(text.contains("Review sales"))
+    }
+
+    @Test fun pastedTemplateNeverBecomesAChatOrExecutionRequest() {
+        for (text in listOf(
+            "MAX1-R-OCPNFIQ", "max1-c-n", "Max, MAX1-E-O", "Hey Max, please mAx1-r-o",
+            " \tMAX1-\r\n", "MAX1-unsupported", "Max, max1-" + "O".repeat(2_000)
+        )) assertEquals(BrainCommand.Clarify, BrainCommand.parse(text))
+    }
+
     @Test fun teachOnceAndRunAfterReload() {
         val request = BrainCommand.parse("Hey Max, teach my Weekly report to include open tasks and completed tasks.")
         assertEquals(BrainCommand.Teach(plan, false), request)

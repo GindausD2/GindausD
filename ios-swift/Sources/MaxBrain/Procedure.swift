@@ -129,6 +129,7 @@ enum BrainCommand: Equatable {
         let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
             .replacingOccurrences(of: #"^(?:(?:hey )?max[, ]+)?(?:please )?"#, with: "", options: options)
+        if text.lowercased().hasPrefix("max1-") { return .clarify }
         let q = MemoryIdentity.normalize(text)
         if ["watch how i do this and remember it", "start teaching", "teach a skill", "teach max a skill"].contains(q) { return .list }
         if ["show my skills", "list my skills", "what skills do you know", "show max brain"].contains(q) { return .list }
@@ -176,5 +177,43 @@ struct BrainDemonstration {
         try plan.validate()
         cancel()
         return plan
+    }
+}
+
+/// A portable outline, never an identity, credential, permission or runnable skill.
+/// Project filters and platform-specific steps cannot silently broaden on import.
+enum SkillTemplate {
+    private static let steps: [Character: BrainStep] = [
+        "O": .open, "C": .completed, "P": .priorities, "N": .notes,
+        "F": .decisions, "I": .ideas, "Q": .comparison
+    ]
+    private static let formats: [Character: SkillPlan.Format] = [
+        "R": .report, "C": .checklist, "E": .emailDraft
+    ]
+
+    static func encode(_ plan: SkillPlan) throws -> String {
+        guard plan.project == nil, (1...7).contains(plan.steps.count),
+              Set(plan.steps).count == plan.steps.count,
+              let format = formats.first(where: { $0.value == plan.format })?.key
+        else { throw BrainError.blocked }
+        let ordered = try plan.steps.map { step -> Character in
+            guard let key = steps.first(where: { $0.value == step })?.key else { throw BrainError.blocked }
+            return key
+        }
+        return "MAX1-\(format)-" + String(ordered)
+    }
+
+    static func decode(_ value: String) throws -> SkillPlan {
+        let raw = value.trimmingCharacters(in: CharacterSet(charactersIn: " \r\n\t"))
+        guard (8...14).contains(raw.utf8.count), raw.utf8.allSatisfy({ $0 < 128 }),
+              raw.hasPrefix("MAX1-") else { throw BrainError.invalid }
+        let chars = Array(raw)
+        guard chars.count >= 8, chars[6] == "-", let format = formats[chars[5]] else { throw BrainError.invalid }
+        let ordered = try chars.dropFirst(7).map { c -> BrainStep in
+            guard let step = steps[c] else { throw BrainError.invalid }
+            return step
+        }
+        guard Set(ordered).count == ordered.count else { throw BrainError.invalid }
+        return SkillPlan(name: "", steps: ordered, format: format)
     }
 }

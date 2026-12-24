@@ -14,7 +14,43 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.annotation.MainThread
+import com.gindausd.max.brain.BrainCommand
 import java.util.Locale
+
+/** Fixed phrases only. A local note, name, title, task or result is never sent to speech. */
+enum class BrainCue(val phrase: String?) {
+    TEACH("Review the steps to save this skill."),
+    RECAP("Your task recap is ready."),
+    REMINDER("Review the reminder to save it."),
+    FACT("Review this fact before saving it."),
+    RECALL("I found a matching fact. You can read it on screen."),
+    MISSING("I couldn't find a matching fact."),
+    REPORT("Your result is ready."),
+    WAITING(null)
+}
+
+/** Consume the first matching visible destination once, even if the screen recomposes. */
+internal class BrainCueGate(spoken: Boolean, command: BrainCommand?) {
+    private var expected: BrainCue? = if (!spoken) null else when (command) {
+        is BrainCommand.Teach -> BrainCue.TEACH
+        is BrainCommand.Recap -> BrainCue.RECAP
+        is BrainCommand.Remind -> BrainCue.REMINDER
+        is BrainCommand.Fact -> BrainCue.FACT
+        is BrainCommand.Recall -> BrainCue.RECALL
+        is BrainCommand.Perform -> BrainCue.REPORT
+        else -> null
+    }
+
+    fun cancel() { expected = null }
+
+    fun arrive(page: BrainCue?): BrainCue? {
+        val wanted = expected ?: return null
+        // Opening the run form is not proof that preparation succeeded.
+        if (wanted == BrainCue.REPORT && page == BrainCue.WAITING) return null
+        cancel()
+        return page?.takeIf { it == wanted || (wanted == BrainCue.RECALL && it == BrainCue.MISSING) }
+    }
+}
 
 /** One foreground turn at a time. A stopped turn can never finish a newer one. */
 @MainThread

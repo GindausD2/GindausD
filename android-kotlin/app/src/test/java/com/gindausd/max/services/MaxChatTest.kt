@@ -1,6 +1,9 @@
 package com.gindausd.max.services
 
 import com.gindausd.max.Message
+import com.gindausd.max.brain.BrainCommand
+import com.gindausd.max.brain.BrainStep
+import com.gindausd.max.brain.SkillPlan
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -108,5 +111,42 @@ class MaxChatTest {
         val parts = speechParts(text, 8)
         assertEquals(text, parts.joinToString(""))
         assertTrue(parts.all { it.length in 1..8 && !it.first().isLowSurrogate() && !it.last().isHighSurrogate() })
+    }
+
+    @Test fun localSpeechOnlyAcknowledgesTheFirstVisibleResultOfAnExplicitVoiceRequest() {
+        val commands = listOf(
+            BrainCommand.Teach(SkillPlan("Confidential report", listOf(BrainStep.OPEN)), false) to BrainCue.TEACH,
+            BrainCommand.Recap() to BrainCue.RECAP,
+            BrainCommand.Remind("Confidential reminder", 60000) to BrainCue.REMINDER,
+            BrainCommand.Fact("Review date", "Confidential value") to BrainCue.FACT,
+            BrainCommand.Recall("Confidential key") to BrainCue.RECALL,
+            BrainCommand.Perform("Confidential report") to BrainCue.REPORT
+        )
+        for ((command, page) in commands) {
+            assertEquals(null, BrainCueGate(false, command).arrive(page))
+            val gate = BrainCueGate(true, command)
+            assertEquals(page, gate.arrive(page))
+            assertFalse(page.phrase!!.contains("Confidential"))
+            assertEquals(null, gate.arrive(page))
+            val dismissed = BrainCueGate(true, command)
+            dismissed.cancel()
+            assertEquals(null, dismissed.arrive(page))
+        }
+    }
+
+    @Test fun localSpeechRejectsInvalidOrUnfinishedActionsAndDistinguishesMissingFacts() {
+        val run = BrainCommand.Perform("Weekly report")
+        val gate = BrainCueGate(true, run)
+        assertEquals(null, gate.arrive(BrainCue.WAITING))
+        assertEquals(BrainCue.REPORT, gate.arrive(BrainCue.REPORT))
+        val failure = BrainCueGate(true, run)
+        assertEquals(null, failure.arrive(null))
+        assertEquals(null, failure.arrive(BrainCue.REPORT))
+        val missing = BrainCueGate(true, BrainCommand.Recall("Unknown fact"))
+        assertEquals(BrainCue.MISSING, missing.arrive(BrainCue.MISSING))
+        assertEquals(null, missing.arrive(BrainCue.RECALL))
+        assertEquals(null, BrainCueGate(true, BrainCommand.Clarify).arrive(BrainCue.FACT))
+        assertEquals(null, BrainCueGate(true, BrainCommand.ListSkills).arrive(BrainCue.REPORT))
+        assertEquals(null, BrainCueGate(true, null).arrive(BrainCue.REPORT))
     }
 }

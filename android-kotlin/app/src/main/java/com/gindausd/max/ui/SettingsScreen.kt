@@ -109,6 +109,7 @@ fun SettingsScreen(
         scope.launch {
             try {
                 storageRepo.saveSettings(newSettings)
+                if (settings.cloudConsent && !newSettings.cloudConsent) authRepo.forgetPlayProof()
                 settings = newSettings
                 if (reset && authRepo.owner() == storageRepo.owner) {
                     if (newSettings.briefingEnabled) {
@@ -175,6 +176,9 @@ fun SettingsScreen(
             SettingsRow(icon = Icons.Default.Memory, label = "Max Brain", onClick = { if (!saving) onBrain() })
             SettingsRow(icon = Icons.Default.Star, label = "How to use Max", onClick = { if (!saving) onIntro() })
             warning?.let { Text(it, Modifier.padding(16.dp)) }
+            if (currentUser?.isDemo == false && context.packageName == "com.gindausd.max") {
+                PlayAccess(authRepo, storageRepo.owner)
+            }
             SectionHeader("PRIVACY")
             Text("Cloud chat sends the current message and any attached photo through Max to OpenAI. It creates a Supabase guest session for a preview. Saved skills and facts stay on this device.",
                 Modifier.padding(horizontal = 16.dp), color = Color(0xFFADC3D6))
@@ -542,4 +546,43 @@ private fun ConfirmDialog(
             }
         }
     )
+}
+
+@Composable
+private fun PlayAccess(auth: AuthRepository, owner: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checking by remember(owner) { mutableStateOf(false) }
+    var message by remember(owner) { mutableStateOf<String?>(null) }
+    var restored by remember(owner) { mutableStateOf(auth.playHeader(owner) != null) }
+    LaunchedEffect(checking, auth.playHeader(owner) != null) {
+        if (!checking) restored = auth.playHeader(owner) != null
+    }
+    SectionHeader("GOOGLE PLAY")
+    Text("Restore an existing Max subscription for this session. Max checks matching purchases with Google Play and sends purchase proof to the Max server. No purchase will be made.",
+        Modifier.padding(horizontal = 16.dp), color = Color(0xFFADC3D6))
+    TextButton(enabled = !checking, onClick = {
+        if (restored) {
+            auth.forgetPlayProof()
+            restored = false
+            message = "Proof removed from this session. Your subscription is unchanged."
+        } else {
+            checking = true
+            message = null
+            scope.launch {
+                try {
+                    restored = com.gindausd.max.services.PlayRestore.restore(context, auth, owner)
+                    message = if (restored) "Verified for this session. Cloud chat still needs your permission."
+                        else "No matching active subscription was verified."
+                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                    message = "Google Play did not respond. Try again."
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { message = "Couldn’t verify a Play subscription. Try again later." }
+                finally { checking = false }
+            }
+        }
+    }, modifier = Modifier.padding(horizontal = 8.dp)) {
+        Text(when { checking -> "Checking…"; restored -> "Forget purchase proof"; else -> "Restore Play subscription" })
+    }
+    message?.let { Text(it, Modifier.padding(16.dp), color = Color.White) }
 }

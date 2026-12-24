@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer';
 import { openAIMessages, maxStream } from './openai.mjs';
 import { authorizeMax, requireAIConsent } from './access.mjs';
 import { createAppleSubscriptionVerifier } from './apple-subscriptions.mjs';
+import { createPlaySubscriptionVerifier } from './play-subscriptions.mjs';
 import { createCompanionAPI } from './companion-api.mjs';
 import { createTranscriptionAPI } from './transcription-api.mjs';
 import { providerResponseCode } from './provider-errors.mjs';
@@ -27,7 +28,14 @@ function validContent(message, acceptPhoto) {
   });
 }
 /** @param {{env?: Record<string, string | undefined>, fetchImpl?: typeof fetch, log?: (...args: any[]) => void, now?: () => number, verifyPaid?: (proof: string | null, userID: string) => Promise<any>, speak?: (options: any) => Promise<any>}} options */
-export function createHandler({ env = process.env, fetchImpl = fetch, log = console.error, now = Date.now, verifyPaid = createAppleSubscriptionVerifier({ env, now }), speak } = {}) {
+export function createHandler({ env = process.env, fetchImpl = fetch, log = console.error, now = Date.now, verifyPaid: verifyApple = createAppleSubscriptionVerifier({ env, now }), speak } = {}) {
+  const verifyPlay = createPlaySubscriptionVerifier({ env, now, fetchImpl });
+  const verifyPaid = async (proof, userID, signal = undefined) => {
+    if (typeof proof === 'string' && proof.startsWith('play:')) return verifyPlay(proof.slice(5), userID, signal);
+    // A malformed Play proof must never fall back to a different store.
+    if (typeof proof === 'string' && /^\s*play\s*:/i.test(proof)) return null;
+    return verifyApple(proof, userID);
+  };
   const visualAPI = createVisualAPI({ env, fetchImpl, now, verifyPaid });
   const accountAPI = createAccountAPI({ env, fetchImpl });
   const companionAPI = createCompanionAPI({ env, fetchImpl, now, verifyPaid, speak, log });
