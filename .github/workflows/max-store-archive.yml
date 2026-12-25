@@ -3,14 +3,19 @@ on:
   push:
     branches: ['codex/max-ios-1.0.6']
   workflow_dispatch:
+    inputs:
+      xcode27:
+        description: Check the full iPhone Duo SDK build
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   check-store-archive:
-    name: Verify unsigned iOS and Watch archive
-    runs-on: xcode-27
+    name: Verify unsigned iOS and Watch archive (${{ inputs.xcode27 && 'Xcode 27' || 'Xcode 26 compatibility' }})
+    runs-on: ${{ inputs.xcode27 && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 30
     defaults:
       run:
@@ -26,7 +31,15 @@ jobs:
           xcodebuild -version
           brew install xcodegen
           cp Configuration/Public.supabase.example.xcconfig Configuration/Public.xcconfig
-          bash scripts/generate-project.sh ios-app-store
+          if [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 26.* ]]; then
+            # Check the store packaging with the standard iOS 26 variant on
+            # hosted Macs. Never use this temporary spec to sign or upload.
+            sed 's/^  - project-ios-27\.yml$/  - project.yml/' project-app-store.yml > project-compat.yml
+            grep -qx '  - project.yml' project-compat.yml
+            xcodegen generate --spec project-compat.yml
+          else
+            bash scripts/generate-project.sh ios-app-store
+          fi
       - name: Archive Max with the device SDK and no Apple credentials
         run: |
           xcodebuild -project Max.xcodeproj -scheme Max -configuration Release \
