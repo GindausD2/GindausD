@@ -25,7 +25,7 @@ jobs:
       - name: Run archive regression tests
         run: |
           for script in scripts/{archive-beta,generate-project,upload-app-store}.sh; do bash -n "$script"; done
-          python3 -m unittest discover -s scripts -p 'test_verify_beta_archive.py'
+          python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Generate production project without signing credentials
         run: |
           xcodebuild -version

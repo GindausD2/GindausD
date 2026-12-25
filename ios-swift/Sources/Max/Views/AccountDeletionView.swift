@@ -28,7 +28,8 @@ private struct AccountDeletionView: View {
         NavigationStack {
             Form {
                 Section("Permanent deletion") {
-                    Text("Delete your Max account and the Max data stored for it on this iPhone.")
+                    Text("Delete your Max account and its saved data on this device.")
+                    Text("Synced thoughts and recordings can remain in iCloud and on your other devices. Manage Max’s iCloud storage in your Apple Account settings and remove any local copies separately.")
                     if !isGuest {
                         Text("Apple subscriptions are managed separately. Cancel in Apple’s subscription settings to stop renewal.")
                         Link("Manage Apple subscriptions", destination: URL(string: "https://apps.apple.com/account/subscriptions")!)

@@ -105,7 +105,7 @@ struct ThoughtsView: View {
                         if store.enableSync() { Task { await store.sync() } }
                     }
                     .disabled(store.syncing || scope == nil)
-                    Text("Sync shares thoughts between Max apps signed into the same iCloud account.")
+                    Text("Sync shares eligible thoughts, including audio and transcripts, across devices using your Apple Account. Copies in iCloud can remain after you delete your Max account.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if let status = store.status { Text(status).font(.caption).foregroundStyle(.secondary) }

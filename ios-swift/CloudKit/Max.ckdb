@@ -1,0 +1,24 @@
+// Development additions for iCloud.com.gindausd.max.
+// Merge with a fresh schema export using scripts/cloudkit_development.py.
+// Do not import this file alone. It intentionally omits the existing Users type.
+DEFINE SCHEMA
+    RECORD TYPE MaxThought (
+        "___recordID" REFERENCE QUERYABLE,
+        payload BYTES
+    );
+    RECORD TYPE MaxThoughtAccount (
+        scope STRING
+    );
+    RECORD TYPE MaxMacPresence (
+        scope STRING,
+        seen TIMESTAMP
+    );
+    RECORD TYPE MaxSkillExchange (
+        payload BYTES
+    );
+    RECORD TYPE MaxPadSnapshot (
+        snapshot ENCRYPTED BYTES
+    );
+    RECORD TYPE MaxWatchRequest (
+        payload ENCRYPTED BYTES
+    );
