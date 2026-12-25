@@ -1,0 +1,46 @@
+name: Max App Store packaging
+on:
+  push:
+    branches: ['codex/max-ios-1.0.6']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-store-archive:
+    name: Verify unsigned iOS and Watch archive
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios-swift
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run archive regression tests
+        run: |
+          for script in scripts/{archive-beta,generate-project,upload-app-store}.sh; do bash -n "$script"; done
+          python3 -m unittest discover -s scripts -p 'test_verify_beta_archive.py'
+      - name: Generate production project without signing credentials
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          cp Configuration/Public.supabase.example.xcconfig Configuration/Public.xcconfig
+          bash scripts/generate-project.sh ios-app-store
+      - name: Archive Max with the device SDK and no Apple credentials
+        run: |
+          xcodebuild -project Max.xcodeproj -scheme Max -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Max.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO MAX_QWEN_VOICE_PREVIEW=NO archive
+      - name: Verify production settings and all five bundles
+        run: |
+          app="$RUNNER_TEMP/Max.xcarchive/Products/Applications/Max.app"
+          python3 scripts/verify_bundle.py "$app"
+          PYTHONPATH=scripts python3 - "$app" <<'PY'
+          from pathlib import Path
+          import sys
+          from verify_beta_archive import verify_payload
+          app = Path(sys.argv[1])
+          verify_payload(app, "Max", "42", "app-store")
+          print("Verified unsigned Max 1.0.6 (42) including the Watch app and capture complication.")
+          PY

@@ -14,6 +14,15 @@ if [[ "$mac_sdk" =~ ^([0-9]+)\.([0-9]+) ]] &&
   selected_spec=project-mac-live.yml
 fi
 
+if [[ "${1:-}" == ios-app-store ]]; then
+  if [[ ! "$ios_sdk" =~ ^([0-9]+)\.([0-9]+) ]] ||
+     (( BASH_REMATCH[1] < 27 || (BASH_REMATCH[1] == 27 && BASH_REMATCH[2] < 1) )); then
+    echo "The App Store target needs Xcode with the iOS 27.1 SDK or later." >&2
+    exit 1
+  fi
+  selected_spec=project-app-store.yml
+fi
+
 printf 'Generating Max.xcodeproj from %s\n' "$selected_spec"
 xcodegen generate --spec "$selected_spec"
 

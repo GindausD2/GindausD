@@ -38,13 +38,19 @@ On the original iPhone, first check that a fresh demo can send and receive one r
 
 ## Archive for TestFlight and App Review
 
-On a Mac signed in to Xcode with the Max Apple Developer team, use the production settings from `ios-swift/Configuration/Public.supabase.example.xcconfig` in the local `Public.xcconfig`. Preserve existing settings needed for production. Confirm the marketing version in `ios-swift/project.yml` matches the App Store Connect draft, and use an unused build number. From the repository root, run:
+The shared TestFlight and App Store build uses `ios-swift/project-app-store.yml` for version 1.0.6. This configuration embeds MaxWatch and its capture complication in the iOS app. The watch can still run independently. The regular development project keeps its watch-only scheme.
+
+Use a fresh checkout on a Mac with Xcode 27.1 or newer, XcodeGen, and the Max team signed in to Xcode. Confirm the next build number in App Store Connect before uploading. Build 42 follows build 41. Check the production API, privacy policy and any local OAuth settings in `ios-swift/Configuration/Public.xcconfig`. The upload command copies the public production template only if that file is absent. It preserves any existing file.
+
+To archive, verify and upload to App Store Connect, run this command once from the repository root.
 
 ```bash
-MAX_APPLE_TEAM_ID=YOURTEAMID MAX_BUILD_NUMBER=21 bash ios-swift/scripts/archive-beta.sh ios-app-store
+bash ios-swift/scripts/upload-app-store.sh 42
 ```
 
-The script checks the production endpoint, signature, and extension metadata. Open the archive from `ios-swift/build/app-store` in Xcode Organizer and choose **Distribute App → TestFlight & App Store**. Verify the processed build on TestFlight before selecting it in App Store Connect for App Review. [Apple’s distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
+To stop after signing and verification, prepare the production configuration first and run `MAX_APPLE_TEAM_ID=56ZT72AZ82 MAX_BUILD_NUMBER=42 bash ios-swift/scripts/archive-beta.sh ios-app-store` instead. Existing archives are never overwritten. If an upload is interrupted, check for a processing build first. Xcode Organizer can upload the verified archive under `ios-swift/build/app-store` using **TestFlight & App Store**.
+
+The GitHub packaging job checks an unsigned device archive. Only the signing Mac uploads. Verify processing and test the signed build in TestFlight before attaching it to the matching App Store draft and submitting for review. [Apple’s distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
 
 ## Device acceptance
 

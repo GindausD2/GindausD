@@ -24,13 +24,17 @@ test -f Configuration/Public.xcconfig || { echo "Configure Public.xcconfig first
 : "${MAX_APPLE_TEAM_ID:?Set MAX_APPLE_TEAM_ID to your Apple Developer team ID}"
 : "${MAX_BUILD_NUMBER:?Set MAX_BUILD_NUMBER to an unused TestFlight build number for this app version}"
 [[ "$MAX_APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "The Apple team ID must contain 10 capital letters or digits."; exit 1; }
+if [[ "$distribution" == app-store && "$MAX_APPLE_TEAM_ID" != 56ZT72AZ82 ]]; then
+  echo "This release requires the Max App Store team." >&2
+  exit 1
+fi
 [[ "$MAX_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "The TestFlight build number must be a positive integer."; exit 1; }
 
 output="$project_root/build/$distribution/$scheme-$MAX_BUILD_NUMBER"
 archive="$output/$scheme.xcarchive"
 [[ ! -e "$archive" ]] || { echo "This archive already exists: $archive"; exit 1; }
 mkdir -p "$output"
-bash scripts/generate-project.sh
+bash scripts/generate-project.sh "${1:-ios}"
 xcodebuild -project Max.xcodeproj -scheme "$scheme" -configuration Release \
   -destination "$destination" -archivePath "$archive" \
   DEVELOPMENT_TEAM="$MAX_APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$MAX_BUILD_NUMBER" \
@@ -38,6 +42,9 @@ xcodebuild -project Max.xcodeproj -scheme "$scheme" -configuration Release \
   -allowProvisioningUpdates archive
 
 python3 scripts/verify_beta_archive.py "$archive" "$scheme" "$MAX_BUILD_NUMBER" --distribution "$distribution"
+if [[ "$distribution" == app-store ]]; then
+  python3 scripts/verify_bundle.py "$archive/Products/Applications/Max.app"
+fi
 codesign --verify --deep --strict "$archive/Products/Applications/$scheme.app"
 echo "Signed archive passed metadata and signature checks: $archive"
 if [[ "$distribution" == app-store ]]; then

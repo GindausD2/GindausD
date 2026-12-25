@@ -5,3 +5,4 @@ DerivedData/
 .build/
 .swiftpm/
 /build/internal-beta/
+/build/app-store/

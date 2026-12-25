@@ -7,3 +7,4 @@ SUPABASE_ANON_KEY = sb_publishable_aXf0X3H8dE5OacoS2zRcQQ_vHZjmMQv
 GOOGLE_CLIENT_ID =
 // Set your Apple Developer signing team locally or in Xcode.
 DEVELOPMENT_TEAM =
+MAX_PRIVACY_POLICY_URL = https:/$()/max-ai-legal.vercel.app/privacy

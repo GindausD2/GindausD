@@ -1,0 +1,24 @@
+# Distribution shares one iOS archive with the independently runnable Watch app.
+# The normal project still builds a separate watch-only target for development.
+include:
+  - project-ios-27.yml
+
+settings:
+  base:
+    MARKETING_VERSION: '1.0.6'
+    CURRENT_PROJECT_VERSION: '42'
+
+targets:
+  Max:
+    dependencies:
+      - target: MaxWatch
+        embed: true
+  MaxWatch:
+    info:
+      properties:
+        WKWatchOnly: false
+        WKCompanionAppBundleIdentifier: com.gindausd.max
+        WKRunsIndependentlyOfCompanionApp: true
+    settings:
+      base:
+        SKIP_INSTALL: YES
